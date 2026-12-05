@@ -1,0 +1,14 @@
+# Render Blueprint: the DocFlow public demo on a free web service.
+# In the Render dashboard: New > Blueprint, pick this repository, then Apply.
+services:
+  - type: web
+    name: docflow
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/demo/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: DOCFLOW_DEMO_SEED_DOCUMENTS
+        value: "40"  # free instances have little CPU; 40 invoices load in a minute or two

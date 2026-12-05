@@ -52,7 +52,7 @@ migrate:
 docker-up:
 	docker compose up --build
 
-deploy-hf:        ## publish the public demo to a free Hugging Face Space (after `hf auth login`)
+deploy-hf:        ## publish the public demo to a Hugging Face Space (needs PRO; after `hf auth login`)
 	python deploy/huggingface/deploy.py $(if $(SPACE),--space $(SPACE))
 
 space-bundle:     ## build the Hugging Face Space folder without uploading (deploy/huggingface/build)

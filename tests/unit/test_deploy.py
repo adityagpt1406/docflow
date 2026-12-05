@@ -10,7 +10,7 @@ import pytest
 from docflow.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
-SPACE_DOCKERFILE = ROOT / "deploy" / "huggingface" / "Dockerfile"
+SPACE_DOCKERFILE = ROOT / "deploy" / "demo" / "Dockerfile"
 spec = importlib.util.spec_from_file_location("hf_deploy", ROOT / "deploy" / "huggingface" / "deploy.py")
 hf_deploy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hf_deploy)
@@ -29,10 +29,28 @@ def test_space_settings_pass_the_public_demo_safety_checks(monkeypatch, tmp_path
         monkeypatch.setenv(key, value)
     settings = Settings(_env_file=None)
     settings.assert_production_safe()  # raises if the Space would refuse to start
-    assert (settings.env, settings.demo_public_key, settings.frame_ancestor_list()) == (
-        "demo", "demo-visitor", ["https://huggingface.co"])
+    assert (settings.env, settings.demo_public_key) == ("demo", "demo-visitor")
     assert settings.api_key_table()["demo-visitor"][0] == "reviewer" and settings.max_documents > 0
-    assert env["PORT"] == "7860" and "EXPOSE 7860" in SPACE_DOCKERFILE.read_text()
+    assert env["PORT"] == "8000" and "EXPOSE 8000" in SPACE_DOCKERFILE.read_text()
+
+
+def test_render_blueprint_builds_the_demo_container_for_free():
+    import yaml
+
+    service = yaml.safe_load((ROOT / "render.yaml").read_text())["services"][0]
+    assert (service["type"], service["runtime"], service["plan"]) == ("web", "docker", "free")
+    assert (ROOT / service["dockerfilePath"]).resolve() == SPACE_DOCKERFILE and service["dockerContext"] == "."
+    assert service["healthCheckPath"] == "/healthz"
+    dockerfile = SPACE_DOCKERFILE.read_text()
+    for src in re.findall(r"^COPY (?:--chown=\S+ )?(\S+)", dockerfile, re.M):
+        if not src.startswith("--from"):  # copies from the UI build stage, not from the context
+            assert (ROOT / src).exists(), src  # the repository root is the build context
+
+
+def test_hugging_face_bundle_adjusts_port_and_framing(tmp_path):
+    bundle = hf_deploy.build_bundle(tmp_path / "space")
+    text = (bundle / "Dockerfile").read_text()
+    assert "PORT=7860" in text and "EXPOSE 7860" in text and "DOCFLOW_FRAME_ANCESTORS=https://huggingface.co" in text
 
 
 def test_space_card_config_matches_the_container():

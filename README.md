@@ -27,13 +27,13 @@ Measured on the bundled labelled dataset of 136 documents, replayed through the 
 
 qwen2.5:7b, run through Ollama on a free Colab T4 GPU, read 37 invoices and made 10 field mistakes. DocFlow stopped all 10 before payment. One was a real prompt injection: hidden white text told the model to change the bank account, the model returned the attacker's IBAN, and four independent checks sent the invoice to a person. On the unfamiliar layout the model read 97% of fields correctly, against 70% for the offline extractor. Details, caveats and the fixes that followed are in [Results with a free open-source model](#results-with-a-free-open-source-model).
 
-Test suite: 218 backend tests in 10 files (93% line coverage) plus 8 UI unit tests. Lint clean. Migrations verified up, down and up again.
+Test suite: 220 backend tests in 10 files (93% line coverage) plus 8 UI unit tests. Lint clean. Migrations verified up, down and up again.
 
 ## Contents
 
 1. [Quick start](#quick-start)
 2. [Run on Google Colab with a free open-source model](#run-on-google-colab-with-a-free-open-source-model)
-3. [Publish a free public demo on Hugging Face Spaces](#publish-a-free-public-demo-on-hugging-face-spaces)
+3. [Publish a free public demo](#publish-a-free-public-demo)
 4. [How it works](#how-it-works)
 5. [Architecture](#architecture)
 6. [Extraction](#extraction)
@@ -86,7 +86,7 @@ Everyday commands:
 | `make migrate` | `alembic upgrade head` |
 | `make worker` | Starts a standalone worker |
 | `make eval-llm` | Evaluates a local Ollama model (`LLM_MODEL=docflow-llm`) against the offline extractor and writes a comparison |
-| `make deploy-hf` | Publishes the public demo to a free Hugging Face Space (`SPACE=owner/name` optional) |
+| `make deploy-hf` | Publishes the public demo to a Hugging Face Space, which needs a PRO subscription (`SPACE=owner/name` optional) |
 | `make space-bundle` | Builds the Space folder in `deploy/huggingface/build` without uploading it |
 
 ## Run on Google Colab with a free open-source model
@@ -116,41 +116,41 @@ Every cell is safe to run again. The model, the number of documents (`LIMIT`) an
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/YOUR_USERNAME/YOUR_REPO/blob/main/notebooks/docflow_colab.ipynb)
 ```
 
-## Publish a free public demo on Hugging Face Spaces
+## Publish a free public demo
 
-Vercel and similar hosts run short serverless functions with no lasting disk, so they can't run DocFlow's back end: it needs a long-running worker, a database file and OCR. A Hugging Face Space runs the whole app (API, worker, OCR and review UI) as one Docker container on free CPU hardware, at a public address. You need a free Hugging Face account; the Space then builds the container itself.
+Vercel and similar hosts run short serverless functions with no lasting disk, so they can't run DocFlow's back end: it needs a long-running worker, a database file and OCR. The demo runs instead as one Docker container (API, worker, OCR and review UI) built from `deploy/demo/Dockerfile`, on [Render](https://render.com)'s free web-service tier, from your GitHub repository. Free tiers change often (Hugging Face started charging for Docker Spaces in late 2026), so check Render's current pricing page before you start.
 
-1. Create an access token at https://huggingface.co/settings/tokens with the Write role.
-2. In the project folder on your computer:
+1. **Put the code on GitHub.** Create an empty public repository named `docflow` at https://github.com/new (no README or licence), then in the project folder:
 
    ```bash
-   pip install huggingface_hub
-   hf auth login                          # paste the token
-   python deploy/huggingface/deploy.py    # or: make deploy-hf
+   git init && git add . && git commit -m "DocFlow"
+   git branch -M main
+   git remote add origin https://github.com/YOUR_USERNAME/docflow.git
+   git push -u origin main
    ```
 
-3. Open the Space page the script prints. The first build takes about 5 to 10 minutes. The app is then live at `https://YOUR_USERNAME-docflow.hf.space`, and **Try the demo** signs visitors in.
+2. **Create the service on Render.** Sign up at https://render.com with your GitHub account, choose **New → Blueprint**, pick the `docflow` repository and choose **Apply**. Render reads `render.yaml`: a free Docker web service with a health check, which redeploys on every push.
+3. **Open the app.** The first build takes about 5 to 10 minutes. The app is then live at the `onrender.com` address shown on the service's page, and **Try the demo** signs visitors in.
 
-The script builds a Space folder from the project, with a short Space card as its README and `deploy/huggingface/Dockerfile` as its Dockerfile. It then creates `YOUR_USERNAME/docflow` as a Docker Space and uploads the folder. Your token stays in the Hugging Face login on your machine. Options: `--space owner/name`, `--source-url` (puts a link to your GitHub repository on the Space page), `--private`, `--with-admin` (creates an admin key, stores it as a Space secret and prints it once) and `--dry-run` (builds the folder without uploading; `make space-bundle` builds it in `deploy/huggingface/build`). Run the script again after changing the code.
-
-**What the public demo does.** The Space's Dockerfile sets `DOCFLOW_ENV=demo` and these settings:
+**What the public demo does.** `deploy/demo/Dockerfile` sets `DOCFLOW_ENV=demo` and these settings:
 
 | Behaviour | Setting |
 |---|---|
-| Sixty sample invoices load into an empty database when the app starts, and the embedded worker reads them in well under a minute | `DOCFLOW_DEMO_SEED_DOCUMENTS=60` |
+| Sample invoices load into an empty database when the app starts (60 by default, 40 on Render's small free instance), and the embedded worker reads them in the background | `DOCFLOW_DEMO_SEED_DOCUMENTS` |
 | The sign-in page offers **Try the demo**, which uses a public key with the reviewer role: visitors can review, correct, approve and upload, but not use admin actions | `DOCFLOW_DEMO_PUBLIC_KEY=demo-visitor` |
-| Hugging Face shows the app inside a frame on its Space page, so that origin is allowed to frame it | `DOCFLOW_FRAME_ANCESTORS=https://huggingface.co` |
 | Uploads are limited to 5 MB and 10 pages each, 20 files a minute, and 400 documents in total | `DOCFLOW_MAX_UPLOAD_MB`, `DOCFLOW_MAX_PAGES`, `DOCFLOW_UPLOAD_RATE_PER_MINUTE`, `DOCFLOW_MAX_DOCUMENTS` |
 | Invoices are read by the offline extractor, so the demo costs nothing and sends nothing to a model provider | `DOCFLOW_EXTRACTOR_CHAIN=heuristic` |
 
-The app refuses to start as a public demo if the visitor key isn't a reviewer key, if a development key is configured, if the mock ERP endpoint is on, or if exports go anywhere but files. A test reads the Space Dockerfile's settings and runs these checks against them, so the two can't drift apart.
+The app refuses to start as a public demo if the visitor key isn't a reviewer key, if a development key is configured, if the mock ERP endpoint is on, or if exports go anywhere but files. A test reads the demo Dockerfile's settings and runs these checks against them, so the two can't drift apart. Measured locally, the app used about 115 MB of memory while loading the samples, well inside a 512 MB free instance.
 
 Things to know:
 
 - Visitors share one demo, so what one uploads, others can see. The sign-in page and the upload area say so and ask people not to upload real invoices.
-- Storage lives inside the container. Whenever the Space restarts, the demo starts fresh with the sample invoices. Free Spaces also go to sleep after a while without visitors and take a minute or two to wake on the next visit. Free-tier limits change, so check Hugging Face's current terms.
+- Storage lives inside the container. Free instances go to sleep after a short time without visitors and take about a minute to wake; each wake starts the demo fresh with the sample invoices.
 - Don't put a paid model API key in a public demo: every visitor's upload would spend it.
-- For admin actions on your Space, run the script with `--with-admin`, or add a Space secret named `DOCFLOW_API_KEYS` with the value `<a long random key>:admin:Owner,demo-visitor:reviewer:Demo visitor`.
+- For admin actions, add a secret environment variable `DOCFLOW_API_KEYS` on the service with the value `<a long random key>:admin:Owner,demo-visitor:reviewer:Demo visitor`.
+
+**Hugging Face Spaces.** `deploy/huggingface/deploy.py` publishes the same container as a Docker Space (`pip install huggingface_hub`, `hf auth login`, then `python deploy/huggingface/deploy.py`). It adjusts the port to 7860 and lets `huggingface.co` show the app in a frame. Docker Spaces now need a Hugging Face PRO subscription; the script says so if Hugging Face refuses.
 
 ## How it works
 
@@ -609,13 +609,13 @@ Create a dataset folder with `docs/`, a `labels.jsonl` in the same format, `refe
 
 ## Testing
 
-218 backend tests, 93% line coverage, plus 8 UI unit tests. Tests run against real components (a SQLite database per test, the real worker and queue, real PDFs rendered with ReportLab, real OCR) and fake only the network: model providers and the ERP use `httpx.MockTransport`.
+220 backend tests, 93% line coverage, plus 8 UI unit tests. Tests run against real components (a SQLite database per test, the real worker and queue, real PDFs rendered with ReportLab, real OCR) and fake only the network: model providers and the ERP use `httpx.MockTransport`.
 
 | File | Tests | Covers |
 |---|---|---|
 | `tests/integration/test_api.py` | 24 | Auth and roles; straight-through flow to export; review, correct, override and export; reject; listing; dashboard; feedback export; safe file serving; rate limit; dead-letter retry; signed webhook to the mock ERP; production config refusal; the public demo (sample loading, the visitor key, framing, safety checks, the upload cap) |
 | `tests/integration/test_pipeline_e2e.py` | 14 | PDF to export; hidden-text injection; IBAN fraud; duplicates; completeness; OCR on a scan; outage, retries and dead letter; Claude chain with cross-check; a model returning an e-mail address as the vendor name; the first real model run's mistakes replayed (IBAN with its label, a skipped subtotal filled in, a due date calculated from payment terms, an attacker's IBAN) |
-| `tests/unit/test_deploy.py` | 8 | The Hugging Face Space: bundle contents, upload calls, the Space's settings passing the demo safety checks, user id and port |
+| `tests/unit/test_deploy.py` | 10 | The public demo container: its settings passing the demo safety checks, the Render blueprint, the Hugging Face bundle and upload calls, user id and port |
 | `tests/unit/test_eval_compare.py` | 5 | Report comparison: formatting, which run is better, warnings for unfair runs, fallbacks and silent errors, document-by-document changes |
 | `tests/unit/test_eval_metrics.py` | 7 | The eval harness's own metrics: silent errors, signal recall, calibration error, threshold sweep, line-item matching, fallback and fill counts |
 | `tests/unit/test_extraction.py` | 36 | Heuristic layouts and eval-found regressions; Claude and OpenAI-compatible providers over mocked HTTP (PII never sent, retries, error mapping); tolerant parsing of small-model output; IBAN labels; prompt rules, evidence quotes off, and the holdout kept out of the prompt; filling empty fields; cascade router; circuit breaker |
@@ -691,7 +691,7 @@ All settings are environment variables prefixed `DOCFLOW_` (or a `.env` file); `
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DOCFLOW_ENV` | `dev` | `prod` turns on fail-fast safety checks; `demo` runs a [public demo](#publish-a-free-public-demo-on-hugging-face-spaces) with its own checks |
+| `DOCFLOW_ENV` | `dev` | `prod` turns on fail-fast safety checks; `demo` runs a [public demo](#publish-a-free-public-demo) with its own checks |
 | `DOCFLOW_DEMO_PUBLIC_KEY` | empty | In `demo`, a reviewer key that the sign-in page offers to every visitor |
 | `DOCFLOW_DEMO_SEED_DOCUMENTS`, `DOCFLOW_DEMO_DATASET` | `0`, `./evals/datasets/invoices_v1` | Load this many sample invoices into an empty database at startup |
 | `DOCFLOW_MAX_DOCUMENTS` | `0` (no limit) | Refuse uploads once this many documents are stored |
@@ -826,7 +826,9 @@ docflow/
 │   ├── baseline.json         regression baseline
 │   ├── datasets/invoices_v1/ 136 documents with labels
 │   └── reports/              latest report (served to the UI); colab/ holds free-model runs
-├── deploy/huggingface/       free public demo: Space Dockerfile, Space card, deploy script
+├── deploy/demo/Dockerfile   the public demo container (used by render.yaml)
+├── deploy/huggingface/       Hugging Face Space card and deploy script
+├── render.yaml               Render blueprint for the free public demo
 ├── notebooks/docflow_colab.ipynb   free open-source model on a Colab GPU
 ├── tests/                    unit and integration tests
 ├── frontend/                 React and TypeScript review UI
@@ -838,9 +840,9 @@ docflow/
 
 ## Verification status and known limitations
 
-Verified while building: the backend test suite (on Python 3.12 and 3.13), lint, the eval gates, the UI tests, type-check and production build, the UI in headless Chromium (light and dark), migrations on SQLite (upgrade, drift check, downgrade, upgrade) and the worker entry point. The Colab notebook ran on Colab with a real model: on a T4 GPU with qwen2.5:7b, every cell succeeded, from the upload and the Ollama install through both evals to the results download. Outside Colab, the notebook was also run end to end with a stand-in for Ollama: once with imperfect, small-model-style answers (the model server received only tokenised text, 0 of 39 sensitive values), and once replaying run 1's recorded answers through the fixed pipeline, which exercised the before-and-after step. The Hugging Face Space was rehearsed too. Docker Hub was blocked in the build environment, so the image itself couldn't be built, but the Space's build steps ran outside Docker (the Space folder, the UI build and a fresh install), and the Space's exact settings and start command ran as user 1000. The 60 sample invoices loaded and were read in 16 seconds, the visitor key and the upload limits behaved, framing was refused for an origin that isn't allowed, and **Try the demo** worked inside a cross-site frame from an allowed one.
+Verified while building: the backend test suite (on Python 3.12 and 3.13), lint, the eval gates, the UI tests, type-check and production build, the UI in headless Chromium (light and dark), migrations on SQLite (upgrade, drift check, downgrade, upgrade) and the worker entry point. The Colab notebook ran on Colab with a real model: on a T4 GPU with qwen2.5:7b, every cell succeeded, from the upload and the Ollama install through both evals to the results download. Outside Colab, the notebook was also run end to end with a stand-in for Ollama: once with imperfect, small-model-style answers (the model server received only tokenised text, 0 of 39 sensitive values), and once replaying run 1's recorded answers through the fixed pipeline, which exercised the before-and-after step. The public demo container was rehearsed too. Docker Hub was blocked in the build environment, so the image itself couldn't be built, but its build steps ran outside Docker (the UI build and a fresh install), and its exact settings and start command ran as user 1000. The 60 sample invoices loaded and were read in 16 seconds, the visitor key and the upload limits behaved, framing was refused for an origin that isn't allowed, and **Try the demo** worked inside a cross-site frame from an allowed one.
 
-Not verified in the build environment: building the Docker images and running the Compose stack (Docker Hub was blocked), a deployment on Hugging Face itself, the PostgreSQL-specific paths (`SKIP LOCKED`, advisory and row locks; CI's migration job runs on PostgreSQL, but the full test suite runs on SQLite), live calls to Claude or OpenAI (covered by contract tests against mocked HTTP), the review-app link through Colab's port proxy, the second model run after the fixes, and a GitHub Actions run.
+Not verified in the build environment: building the Docker images and running the Compose stack (Docker Hub was blocked), a deployment on Render itself, the PostgreSQL-specific paths (`SKIP LOCKED`, advisory and row locks; CI's migration job runs on PostgreSQL, but the full test suite runs on SQLite), live calls to Claude or OpenAI (covered by contract tests against mocked HTTP), the review-app link through Colab's port proxy, the second model run after the fixes, and a GitHub Actions run.
 
 Known limitations:
 

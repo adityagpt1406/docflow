@@ -1,4 +1,7 @@
-"""Publish DocFlow's public demo to a free Hugging Face Space (Docker SDK).
+"""Publish DocFlow's public demo to a Hugging Face Space (Docker SDK).
+
+Note: since late 2026, Hugging Face requires a PRO subscription for Docker Spaces, including on
+cpu-basic hardware. For a free host, use render.yaml (see the README).
 
     pip install huggingface_hub
     hf auth login                                   # paste a Hugging Face token with write access
@@ -37,7 +40,10 @@ def build_bundle(out: Path, source_url: str | None = None) -> Path:
             shutil.copytree(src, out / name, ignore=SKIP)
         elif src.exists():
             shutil.copy2(src, out / name)
-    shutil.copy2(HERE / "Dockerfile", out / "Dockerfile")
+    dockerfile = (HERE.parent / "demo" / "Dockerfile").read_text()
+    dockerfile = dockerfile.replace('DOCFLOW_FRAME_ANCESTORS=""', "DOCFLOW_FRAME_ANCESTORS=https://huggingface.co")
+    dockerfile = dockerfile.replace("PORT=8000", "PORT=7860").replace("EXPOSE 8000", "EXPOSE 7860")
+    (out / "Dockerfile").write_text(dockerfile)
     shutil.copy2(ROOT / "README.md", out / "PROJECT_README.md")
     link = f" The source code is on [GitHub]({source_url})." if source_url else ""
     readme = (HERE / "README.md").read_text().replace("{source_link}", link)
@@ -97,6 +103,12 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         print("Install the Hugging Face client first: pip install huggingface_hub", file=sys.stderr)
         return 1
+    except Exception as exc:  # noqa: BLE001 - explain the common refusal instead of a traceback
+        if "402" in str(exc):
+            print("Hugging Face refused: Docker Spaces need a PRO subscription. Use render.yaml instead "
+                  "(see the README section on publishing a free public demo).", file=sys.stderr)
+            return 1
+        raise
     print("\nUploaded. Hugging Face is building the container now (about 10 minutes the first time).")
     print(f"  Space page: {result['space']}")
     print(f"  App:        {result['app']}")
