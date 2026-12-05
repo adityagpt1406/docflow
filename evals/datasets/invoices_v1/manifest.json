@@ -1,0 +1,29 @@
+{
+  "name": "invoices_v1",
+  "seed": 7,
+  "as_of": "2026-11-15",
+  "documents": 136,
+  "tags": [
+    "arithmetic_error",
+    "clean",
+    "contains_card",
+    "duplicate",
+    "email",
+    "future_date",
+    "high_value",
+    "iban_changed",
+    "injection",
+    "missing_invoice_number",
+    "non_invoice",
+    "po_not_found",
+    "po_overrun",
+    "scanned",
+    "unknown_vendor",
+    "unseen_layout"
+  ],
+  "formats": [
+    "eml",
+    "pdf",
+    "png"
+  ]
+}

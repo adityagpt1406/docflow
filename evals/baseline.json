@@ -1,0 +1,16 @@
+{
+  "routing.auto_approve_precision": 1.0,
+  "routing.silent_errors": 0,
+  "routing.signal_recall": 1.0,
+  "guardrails.injection_recall": 1.0,
+  "guardrails.injection_false_positive_rate": 0.0,
+  "guardrails.pii_leaks_in_logs": 0,
+  "guardrails.pii_leaks_in_prompts": 0,
+  "guardrails.grounding_rate": 1.0,
+  "classification.accuracy": 1.0,
+  "fields.macro_accuracy": 0.982,
+  "line_items.f1": 0.9939,
+  "routing.stp_rate_eligible": 0.8481,
+  "calibration.ece": 0.0444,
+  "performance.latency_p95_ms": 895.5
+}

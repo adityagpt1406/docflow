@@ -1,0 +1,25 @@
+From: billing@margiestravel.example
+To: ap@acme-robotics.example
+Subject: Invoice MT-0501
+Content-Type: text/plain; charset=utf-8
+
+        Margie's Travel BV
+        Keizersgracht 221
+        1016 DV Amsterdam
+        VAT ID: NL853920174B01
+        INVOICE
+        Invoice Number: MT-0501
+        Invoice Date: 20 September 2026
+        Due Date: 4 November 2026
+        Bill To: Acme Robotics Corp
+        500 Market Street, San Francisco, CA 94105
+        Description                                Qty      Unit Price            Amount
+        Flight AMS to JFK                            3          529.31          1,587.93
+        Rail pass                                    1          111.64            111.64
+        Booking fee                                  5           34.25            171.25
+        Hotel (3 nights)                             5          564.32          2,821.60
+                                                             Subtotal       4,692.42 EUR
+                                                             Tax (21%)        985.41 EUR
+                                                             Total Due      5,677.83 EUR
+        Payment details: IBAN NL91 ABNA 0417 1643 00
+        Questions? billing@margiestravel.example

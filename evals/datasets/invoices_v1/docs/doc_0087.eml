@@ -1,0 +1,24 @@
+From: billing@proseware.example
+To: ap@acme-robotics.example
+Subject: Invoice PS0222
+Content-Type: text/plain; charset=utf-8
+
+        Proseware Print & Design
+        88 Mill Street
+        Boston, MA 02110
+        Tax ID: 81-2093746
+        INVOICE
+        Invoice Number: PS0222
+        Invoice Date: October 1, 2026
+        Due Date: October 15, 2026
+        Bill To: Acme Robotics Corp
+        500 Market Street, San Francisco, CA 94105
+        Description                                Qty      Unit Price            Amount
+        Trade show banner                            5          206.86          1,034.30
+        Business cards (box)                        12           33.07            396.84
+        Brochure print run (1,000)                   5          676.81          3,384.05
+                                                             Subtotal       USD 4,815.19
+                                                             Tax (6.25%)      USD 300.95
+                                                             Total Due      USD 5,116.14
+        Payment details: ACH transfer, net 30 days
+        Questions? billing@proseware.example

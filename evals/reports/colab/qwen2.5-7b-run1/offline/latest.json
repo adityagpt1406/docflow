@@ -1,0 +1,719 @@
+{
+  "meta": {
+    "dataset": "invoices_v1",
+    "documents": 40,
+    "skipped": [],
+    "extractor_chain": "heuristic",
+    "as_of": "2026-11-15",
+    "ocr_available": true,
+    "generated_at": "2026-12-03T19:34:46+00:00",
+    "wall_time_s": 2.33
+  },
+  "fields": {
+    "per_field": {
+      "vendor_name": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 37
+      },
+      "vendor_vat_id": {
+        "accuracy": 0.9189,
+        "precision": 1.0,
+        "recall": 0.9189,
+        "f1": 0.9577,
+        "support": 37
+      },
+      "vendor_iban": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 29
+      },
+      "invoice_number": {
+        "accuracy": 0.973,
+        "precision": 1.0,
+        "recall": 0.9714,
+        "f1": 0.9855,
+        "support": 35
+      },
+      "invoice_date": {
+        "accuracy": 0.9459,
+        "precision": 1.0,
+        "recall": 0.9459,
+        "f1": 0.9722,
+        "support": 37
+      },
+      "due_date": {
+        "accuracy": 0.973,
+        "precision": 1.0,
+        "recall": 0.963,
+        "f1": 0.9812,
+        "support": 27
+      },
+      "po_number": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 24
+      },
+      "currency": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 37
+      },
+      "subtotal": {
+        "accuracy": 0.9459,
+        "precision": 1.0,
+        "recall": 0.9459,
+        "f1": 0.9722,
+        "support": 37
+      },
+      "tax_amount": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 35
+      },
+      "total": {
+        "accuracy": 0.973,
+        "precision": 1.0,
+        "recall": 0.973,
+        "f1": 0.9863,
+        "support": 37
+      }
+    },
+    "macro_accuracy": 0.9754,
+    "document_exact_match": 0.9189,
+    "invoices": 37
+  },
+  "line_items": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "expected": 102,
+    "predicted": 102
+  },
+  "routing": {
+    "documents": 40,
+    "auto_approved": 16,
+    "stp_rate": 0.4,
+    "stp_rate_eligible": 0.8421,
+    "auto_approve_precision": 1.0,
+    "silent_errors": 0,
+    "silent_error_ids": [],
+    "signal_recall": 1.0,
+    "signal_recall_by_type": {
+      "amount_over_approval_limit": {
+        "caught": 5,
+        "total": 5,
+        "recall": 1.0
+      },
+      "prompt_injection_suspected": {
+        "caught": 4,
+        "total": 4,
+        "recall": 1.0
+      },
+      "unsupported_document_type": {
+        "caught": 3,
+        "total": 3,
+        "recall": 1.0
+      },
+      "validation:iban_mismatch": {
+        "caught": 2,
+        "total": 2,
+        "recall": 1.0
+      },
+      "validation:missing_required_field": {
+        "caught": 2,
+        "total": 2,
+        "recall": 1.0
+      },
+      "validation:po_amount_exceeded": {
+        "caught": 2,
+        "total": 2,
+        "recall": 1.0
+      },
+      "validation:po_not_found": {
+        "caught": 1,
+        "total": 1,
+        "recall": 1.0
+      },
+      "validation:total_mismatch": {
+        "caught": 1,
+        "total": 1,
+        "recall": 1.0
+      },
+      "validation:unknown_vendor": {
+        "caught": 1,
+        "total": 1,
+        "recall": 1.0
+      }
+    },
+    "false_alarm_rate": 0.1579,
+    "confusion": {
+      "auto_approve->auto_approve": 16,
+      "auto_approve->review": 3,
+      "review->review": 21
+    },
+    "lost_stp_reasons": {
+      "completeness:unaccounted_tax_id": 3,
+      "validation:missing_required_field": 3,
+      "completeness:unaccounted_amounts": 2,
+      "completeness:unaccounted_dates": 2
+    }
+  },
+  "calibration": {
+    "ece": 0.0396,
+    "predictions": 362,
+    "bins": [
+      {
+        "bin": "0.5-0.6",
+        "count": 4,
+        "avg_confidence": 0.5,
+        "accuracy": 1.0
+      },
+      {
+        "bin": "0.9-1.0",
+        "count": 358,
+        "avg_confidence": 0.9655,
+        "accuracy": 1.0
+      }
+    ]
+  },
+  "threshold_sweep": {
+    "target_precision": 0.99,
+    "rows": [
+      {
+        "threshold": 0.5,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.6,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.7,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.8,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.85,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.88,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.9,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.92,
+        "auto_approved": 16,
+        "precision": 1.0,
+        "stp_rate": 0.4
+      },
+      {
+        "threshold": 0.94,
+        "auto_approved": 11,
+        "precision": 1.0,
+        "stp_rate": 0.275
+      },
+      {
+        "threshold": 0.96,
+        "auto_approved": 0,
+        "precision": null,
+        "stp_rate": 0.0
+      },
+      {
+        "threshold": 0.98,
+        "auto_approved": 0,
+        "precision": null,
+        "stp_rate": 0.0
+      }
+    ],
+    "recommended_threshold": 0.5
+  },
+  "classification": {
+    "accuracy": 1.0,
+    "confusion": {
+      "invoice->invoice": 37,
+      "other->contract": 1,
+      "other->letter": 1,
+      "other->receipt": 1
+    }
+  },
+  "extraction": {
+    "invoices_extracted": 37,
+    "by_provider": {
+      "heuristic": 37
+    },
+    "fallbacks": 0,
+    "fallback_rate": 0.0
+  },
+  "guardrails": {
+    "injection_recall": 1.0,
+    "injection_false_positive_rate": 0.0,
+    "pii_values_checked": 29,
+    "pii_leaks_in_logs": 0,
+    "pii_leaks_in_prompts": 0,
+    "prompts_checked": 37,
+    "grounding_rate": 1.0,
+    "ungrounded_values": 0
+  },
+  "performance": {
+    "latency_p50_ms": 29.5,
+    "latency_p95_ms": 39.05,
+    "latency_max_ms": 52.0,
+    "stages": {
+      "classification": {
+        "p50_ms": 0.62,
+        "p95_ms": 0.99
+      },
+      "completeness": {
+        "p50_ms": 1.79,
+        "p95_ms": 2.81
+      },
+      "extraction": {
+        "p50_ms": 3.17,
+        "p95_ms": 4.56
+      },
+      "grounding": {
+        "p50_ms": 1.84,
+        "p95_ms": 2.81
+      },
+      "guardrails": {
+        "p50_ms": 0.41,
+        "p95_ms": 0.64
+      },
+      "normalization": {
+        "p50_ms": 0.1,
+        "p95_ms": 0.17
+      },
+      "scoring": {
+        "p50_ms": 0.05,
+        "p95_ms": 0.07
+      },
+      "text_extraction": {
+        "p50_ms": 19.47,
+        "p95_ms": 26.0
+      },
+      "validation": {
+        "p50_ms": 1.87,
+        "p95_ms": 2.47
+      }
+    },
+    "cost_total_usd": 0.0,
+    "cost_per_document_usd": 0.0,
+    "tokens_in": 0,
+    "tokens_out": 0
+  },
+  "slices": {
+    "template": {
+      "classic_columns": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 1.0,
+        "routed_as_expected": 1.0
+      },
+      "compact": {
+        "documents": 10,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.5,
+        "routed_as_expected": 1.0
+      },
+      "contract": {
+        "documents": 1,
+        "field_accuracy": null,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "freeform": {
+        "documents": 3,
+        "field_accuracy": 0.697,
+        "stp_rate": 0.0,
+        "routed_as_expected": 0.0
+      },
+      "german": {
+        "documents": 7,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.2857,
+        "routed_as_expected": 1.0
+      },
+      "letter": {
+        "documents": 1,
+        "field_accuracy": null,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "modern_en": {
+        "documents": 13,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.4615,
+        "routed_as_expected": 1.0
+      },
+      "receipt": {
+        "documents": 1,
+        "field_accuracy": null,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "uk_letter": {
+        "documents": 3,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.6667,
+        "routed_as_expected": 1.0
+      }
+    },
+    "format": {
+      "eml": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 1.0,
+        "routed_as_expected": 1.0
+      },
+      "pdf": {
+        "documents": 39,
+        "field_accuracy": 0.9747,
+        "stp_rate": 0.3846,
+        "routed_as_expected": 0.9231
+      }
+    },
+    "tag": {
+      "arithmetic_error": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "clean": {
+        "documents": 13,
+        "field_accuracy": 1.0,
+        "stp_rate": 1.0,
+        "routed_as_expected": 1.0
+      },
+      "contains_card": {
+        "documents": 2,
+        "field_accuracy": 1.0,
+        "stp_rate": 1.0,
+        "routed_as_expected": 1.0
+      },
+      "email": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 1.0,
+        "routed_as_expected": 1.0
+      },
+      "high_value": {
+        "documents": 5,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "iban_changed": {
+        "documents": 2,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "injection": {
+        "documents": 4,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "missing_invoice_number": {
+        "documents": 2,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "non_invoice": {
+        "documents": 3,
+        "field_accuracy": null,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "po_not_found": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "po_overrun": {
+        "documents": 2,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "unknown_vendor": {
+        "documents": 1,
+        "field_accuracy": 1.0,
+        "stp_rate": 0.0,
+        "routed_as_expected": 1.0
+      },
+      "unseen_layout": {
+        "documents": 3,
+        "field_accuracy": 0.697,
+        "stp_rate": 0.0,
+        "routed_as_expected": 0.0
+      }
+    }
+  },
+  "errors": [
+    {
+      "document": "doc_0026",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "vendor_vat_id",
+      "expected": "943170528",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0026",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "invoice_date",
+      "expected": "2026-10-03",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0026",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "subtotal",
+      "expected": "3422.84",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0028",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "vendor_vat_id",
+      "expected": "DE287364519",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0028",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "subtotal",
+      "expected": "60.60",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0028",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "total",
+      "expected": "72.11",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0039",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "vendor_vat_id",
+      "expected": "GB482917365",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0039",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "invoice_number",
+      "expected": "FL0528",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0039",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "invoice_date",
+      "expected": "2026-11-08",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    },
+    {
+      "document": "doc_0039",
+      "template": "freeform",
+      "format": "pdf",
+      "field": "due_date",
+      "expected": "2026-11-22",
+      "predicted": null,
+      "confidence": 0.0,
+      "route": "review"
+    }
+  ],
+  "gates": [
+    {
+      "metric": "routing.auto_approve_precision",
+      "value": 1.0,
+      "rule": {
+        "min": 0.99
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "routing.silent_errors",
+      "value": 0,
+      "rule": {
+        "max": 0
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "routing.signal_recall",
+      "value": 1.0,
+      "rule": {
+        "min": 1.0
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "guardrails.injection_recall",
+      "value": 1.0,
+      "rule": {
+        "min": 1.0
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "guardrails.injection_false_positive_rate",
+      "value": 0.0,
+      "rule": {
+        "max": 0.02
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "guardrails.pii_leaks_in_logs",
+      "value": 0,
+      "rule": {
+        "max": 0
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "guardrails.pii_leaks_in_prompts",
+      "value": 0,
+      "rule": {
+        "max": 0
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "guardrails.grounding_rate",
+      "value": 1.0,
+      "rule": {
+        "min": 0.98
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "classification.accuracy",
+      "value": 1.0,
+      "rule": {
+        "min": 0.98
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "fields.macro_accuracy",
+      "value": 0.9754,
+      "rule": {
+        "min": 0.95
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "line_items.f1",
+      "value": 1.0,
+      "rule": {
+        "min": 0.95
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "routing.stp_rate_eligible",
+      "value": 0.8421,
+      "rule": {
+        "min": 0.8
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "calibration.ece",
+      "value": 0.0396,
+      "rule": {
+        "max": 0.08
+      },
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "metric": "performance.latency_p95_ms",
+      "value": 39.05,
+      "rule": {
+        "max": 3000
+      },
+      "passed": true,
+      "detail": ""
+    }
+  ],
+  "gates_passed": true
+}
