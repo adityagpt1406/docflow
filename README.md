@@ -1,5 +1,7 @@
 # DocFlow: intelligent document processing for invoices
 
+**Live demo: https://docflow-mtl6.onrender.com** (choose **Try the demo** to sign in as a reviewer). It runs on Render's free tier, so the first visit after a quiet spell takes up to a minute while the app wakes, and the sample data resets whenever it restarts.
+
 DocFlow reads supplier invoices (PDFs, scans, photos and e-mails), extracts structured data, checks it against business rules and your vendor master, and decides whether a document is safe to pay without a person. Safe invoices go straight to your ERP. Everything else lands in a review queue with the reason highlighted on the page, and reviewer corrections become training and evaluation data.
 
 It is built the way a production accounts-payable system has to be built: guardrails against prompt injection and payment fraud, PII never sent to model providers, an evaluation harness with release gates in CI, a durable job queue with retries and a dead-letter queue, idempotent signed exports, an audit trail, metrics, migrations and Docker.
@@ -117,6 +119,8 @@ Every cell is safe to run again. The model, the number of documents (`LIMIT`) an
 ```
 
 ## Publish a free public demo
+
+The project's own demo is live at https://docflow-mtl6.onrender.com, deployed with the steps below.
 
 Vercel and similar hosts run short serverless functions with no lasting disk, so they can't run DocFlow's back end: it needs a long-running worker, a database file and OCR. The demo runs instead as one Docker container (API, worker, OCR and review UI) built from `deploy/demo/Dockerfile`, on [Render](https://render.com)'s free web-service tier, from your GitHub repository. Free tiers change often (Hugging Face started charging for Docker Spaces in late 2026), so check Render's current pricing page before you start.
 
@@ -840,9 +844,9 @@ docflow/
 
 ## Verification status and known limitations
 
-Verified while building: the backend test suite (on Python 3.12 and 3.13), lint, the eval gates, the UI tests, type-check and production build, the UI in headless Chromium (light and dark), migrations on SQLite (upgrade, drift check, downgrade, upgrade) and the worker entry point. The Colab notebook ran on Colab with a real model: on a T4 GPU with qwen2.5:7b, every cell succeeded, from the upload and the Ollama install through both evals to the results download. Outside Colab, the notebook was also run end to end with a stand-in for Ollama: once with imperfect, small-model-style answers (the model server received only tokenised text, 0 of 39 sensitive values), and once replaying run 1's recorded answers through the fixed pipeline, which exercised the before-and-after step. The public demo container was rehearsed too. Docker Hub was blocked in the build environment, so the image itself couldn't be built, but its build steps ran outside Docker (the UI build and a fresh install), and its exact settings and start command ran as user 1000. The 60 sample invoices loaded and were read in 16 seconds, the visitor key and the upload limits behaved, framing was refused for an origin that isn't allowed, and **Try the demo** worked inside a cross-site frame from an allowed one.
+Verified while building: the backend test suite (on Python 3.12 and 3.13), lint, the eval gates, the UI tests, type-check and production build, the UI in headless Chromium (light and dark), migrations on SQLite (upgrade, drift check, downgrade, upgrade) and the worker entry point. The Colab notebook ran on Colab with a real model: on a T4 GPU with qwen2.5:7b, every cell succeeded, from the upload and the Ollama install through both evals to the results download. Outside Colab, the notebook was also run end to end with a stand-in for Ollama: once with imperfect, small-model-style answers (the model server received only tokenised text, 0 of 39 sensitive values), and once replaying run 1's recorded answers through the fixed pipeline, which exercised the before-and-after step. The public demo container was rehearsed too: its build steps ran outside Docker (the UI build and a fresh install), and its exact settings and start command ran as user 1000. The 60 sample invoices loaded and were read in 16 seconds, the visitor key and the upload limits behaved, framing was refused for an origin that isn't allowed, and **Try the demo** worked inside a cross-site frame from an allowed one. The demo image was then built and deployed on Render's free tier from the GitHub repository; the deploy passed its `/healthz` health check and went live.
 
-Not verified in the build environment: building the Docker images and running the Compose stack (Docker Hub was blocked), a deployment on Render itself, the PostgreSQL-specific paths (`SKIP LOCKED`, advisory and row locks; CI's migration job runs on PostgreSQL, but the full test suite runs on SQLite), live calls to Claude or OpenAI (covered by contract tests against mocked HTTP), the review-app link through Colab's port proxy, the second model run after the fixes, and a GitHub Actions run.
+Not verified in the build environment: building the main Docker image and running the Compose stack (Docker Hub was blocked), the PostgreSQL-specific paths (`SKIP LOCKED`, advisory and row locks; CI's migration job runs on PostgreSQL, but the full test suite runs on SQLite), live calls to Claude or OpenAI (covered by contract tests against mocked HTTP), the review-app link through Colab's port proxy, the second model run after the fixes, and a GitHub Actions run.
 
 Known limitations:
 
