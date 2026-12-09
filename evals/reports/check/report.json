@@ -30,11 +30,11 @@
     "non_invoices_read_as_invoice": []
   },
   "agent": {
-    "documents_revised": 2,
-    "revisions": 2,
-    "revisions_kept": 0,
+    "documents_revised": 3,
+    "revisions": 3,
+    "revisions_kept": 1,
     "fields_fixed": 0,
-    "fields_broken": 0,
+    "fields_broken": 1,
     "passed_all_checks": 0.3333,
     "passed_checks_but_wrong": [
       "doc_0003"
@@ -62,11 +62,11 @@
     }
   },
   "performance": {
-    "seconds_p50": 79.83,
-    "seconds_p95": 99.62,
-    "model_calls_per_document": 1.6667,
-    "tokens_in_per_document": 3891,
-    "tokens_out_per_document": 745,
+    "seconds_p50": 141.71,
+    "seconds_p95": 194.13,
+    "model_calls_per_document": 2.0,
+    "tokens_in_per_document": 4919,
+    "tokens_out_per_document": 909,
     "failed": []
   },
   "meta": {
@@ -76,7 +76,7 @@
     "page_images": true,
     "documents": 3,
     "dataset": "evals/datasets/invoices_v1",
-    "wall_seconds": 227.4,
-    "generated_at": "2026-12-09 17:05:40"
+    "wall_seconds": 421.4,
+    "generated_at": "2026-12-09 17:26:51"
   }
 }

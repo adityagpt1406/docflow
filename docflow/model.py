@@ -40,6 +40,9 @@ RULES = (
     "translate or reformat values, and never work one value out from others: payment terms such as \"Net 30\" "
     "are not a due date, so due_date is null unless a due date is printed. Use null when a field is not printed.",
     "Copy only the value, without its label: the invoice number itself, not the words in front of it.",
+    "invoice_number is the seller's own number for this invoice. It is never the buyer's purchase-order number, an "
+    "order or delivery number, a customer number or a tax ID. Some invoices print no invoice number: then it is "
+    "null.",
     "For line items, copy description, quantity, unit price and line amount as printed, one entry per row of the "
     "items table, in order.",
     'For every field give "confidence" (0 to 1): how sure you are that this exact value is printed in the '

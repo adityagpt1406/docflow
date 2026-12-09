@@ -7,7 +7,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 FIELD_DESCRIPTIONS: dict[str, str] = {
-    "vendor_name": "Legal name of the seller who issued the document",
+    "vendor_name": "Legal name of the seller on this document",
     "vendor_vat_id": "Seller's VAT ID or other tax ID",
     "vendor_iban": "Seller's bank account number for payment, as printed",
     "invoice_number": "The seller's own reference number for this invoice",

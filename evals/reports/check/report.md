@@ -1,6 +1,6 @@
 # DocFlow eval: qwen2.5vl:7b
 
-3 documents, up to 2 revisions, page images on, 2026-12-09 17:05:40.
+3 documents, up to 2 revisions, page images on, 2026-12-09 17:26:51.
 
 | Metric | Result |
 |---|---|
@@ -11,10 +11,10 @@
 | Invoices that passed every check | 33.3% |
 | ...of which every field is right | 0.0% |
 | Flagged for a check that really had a wrong field | 0.0% |
-| Documents the agent revised (revisions kept / run) | 2 (0 / 2) |
-| Fields the agent's revisions fixed / broke | 0 / 0 |
-| Seconds per document, p50 / p95 | 79.83 / 99.62 |
-| Model calls per document | 1.6667 |
+| Documents the agent revised (revisions kept / run) | 3 (1 / 3) |
+| Fields the agent's revisions fixed / broke | 0 / 1 |
+| Seconds per document, p50 / p95 | 141.71 / 194.13 |
+| Model calls per document | 2.0 |
 | Failed documents | 0 |
 
 ## Per field

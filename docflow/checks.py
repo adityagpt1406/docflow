@@ -23,8 +23,9 @@ from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIE
 # A revision is kept only if it lowers the total weight of the problems. A value that isn't on the page weighs
 # more than an empty field: when an invoice really doesn't print an invoice number, the honest blank must beat
 # an invented one.
-WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "amounts_do_not_add_up": 2,
-           "line_items_do_not_add_up": 1, "amount_not_captured": 1, "bank_account_not_captured": 1}
+WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "same_value_twice": 4,
+           "amounts_do_not_add_up": 2, "line_items_do_not_add_up": 1, "amount_not_captured": 1,
+           "bank_account_not_captured": 1}
 MAX_PROBLEMS = 12
 MONEY_RE = re.compile(r"(?<![\w.,/-])-?\(?(?:[$€£₹¥]\s?)?\d{1,3}(?:[.,' ]\d{3})*[.,]\d{2}\)?(?![\d.,]*\d)(?!\s?%)")
 MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
@@ -34,6 +35,8 @@ MONTHS_DE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "Augu
 SYMBOLS = {"USD": ["$", "US$"], "EUR": ["€"], "GBP": ["£"], "INR": ["₹", "Rs"], "JPY": ["¥"], "CAD": ["C$", "CA$"],
            "AUD": ["A$", "AU$"]}
 IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number"})
+# One printed number can't be two things: the invoice number is never the PO number, the tax ID or the IBAN.
+DISTINCT_FIELDS = ("invoice_number", "po_number", "vendor_vat_id", "vendor_iban")
 
 
 @dataclass
@@ -119,7 +122,7 @@ def _row(text: str, pos: int) -> int:
 
 
 def _row_score(text: str, span: Span, words: list[str], used: list[Span]) -> tuple[int, bool, int]:
-    """The row with the item's description wins; on that row the rightmost amount (the line total column)."""
+    """The row with the item's description wins; on that row the rightmost amount (the amount column)."""
     start = text.rfind("\n", 0, span.start) + 1
     end = text.find("\n", span.end)
     row = text[start:end if end >= 0 else len(text)].lower()
@@ -204,6 +207,18 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> 
             kind = "an amount" if name in AMOUNT_FIELDS else "a date" if name in DATE_FIELDS else "a currency"
             problems.append(Problem("unreadable_value", f"{name} = {raw!r} can't be read as {kind}. Copy only the "
                                     "value as printed, without labels or other words.", name))
+    seen: dict[str, str] = {}
+    for name in DISTINCT_FIELDS:
+        key = re.sub(r"[^A-Z0-9]", "", (draft.field(name).value or "").upper())
+        if key and key in seen:
+            first = seen[key]
+            problems.append(Problem("same_value_twice", f"{first} and {name} are both {reading.field(name).raw!r}, "
+                                    "but they are different things: the invoice number is the seller's number for "
+                                    "this invoice, never the buyer's PO number, a tax ID or a bank account. Decide "
+                                    "which field this value belongs to; if the other one isn't printed, use null.",
+                                    "invoice_number" if "invoice_number" in (first, name) else name))
+        elif key:
+            seen[key] = name
     has_text = bool(text.strip())
     if has_text:
         for name, found in ground(text, draft).items():

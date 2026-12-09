@@ -122,3 +122,18 @@ def test_the_prompt_reads_by_meaning_and_never_calculates():
     prompt = system_prompt()
     assert "by what it means" in prompt and '"Net 30"' in prompt and "document_type" in prompt
     assert FIELDS  # the fake's answer key is the clean invoice in conftest
+
+
+HOLDOUT_LABELS = ("Goods value", "To pay", "Document no", "Issued", "Payment expected by", "Customer reference",
+                  "Remit to account", "Tax registration", "Line total", "Article")
+
+
+def test_the_holdout_layouts_wording_stays_out_of_everything_the_model_reads():
+    """The freeform layout measures unseen layouts only if none of its labels leak into the prompt or feedback."""
+    import inspect
+
+    from docflow import checks
+    from docflow.schema import FIELD_DESCRIPTIONS
+
+    everything = system_prompt() + json.dumps(FIELD_DESCRIPTIONS) + inspect.getsource(checks)
+    assert not [label for label in HOLDOUT_LABELS if label.lower() in everything.lower()]

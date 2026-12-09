@@ -50,6 +50,17 @@ def test_an_honest_blank_beats_an_invented_value(tmp_path):
     assert doc.status == "needs_attention" and doc.problems[0]["code"] == "missing_required"
 
 
+def test_the_po_number_is_not_taken_as_the_invoice_number(tmp_path):
+    """Real run, doc_0003: no invoice number printed, and the model used the PO number. It is printed on the page,
+    so only the same-value check catches it; the revision that leaves the invoice number empty is kept."""
+    text = invoice_text(number="")
+    model = ScriptedModel(answer(invoice_number="PO-4500012345"), answer(invoice_number=None))
+    doc = make_app(tmp_path, model).process_file(text.encode(), "a.txt")
+    assert "same_value_twice" in [p["code"] for p in doc.steps[0]["problems"]]
+    assert outcomes(doc)[:2] == ["read", "kept"] and doc.invoice.invoice_number is None
+    assert doc.invoice.po_number == "PO-4500012345" and doc.status == "needs_attention"
+
+
 def test_a_document_that_does_not_add_up_keeps_the_printed_values(tmp_path):
     text = invoice_text(total="199.35")
     model = ScriptedModel(answer(total="199.35"))

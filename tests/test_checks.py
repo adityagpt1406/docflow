@@ -26,6 +26,8 @@ def test_a_correct_reading_has_no_problems():
     ({"vendor_name": "Southwind Supplies"}, ("not_on_page", "vendor_name")),
     ({"subtotal": None}, ("amount_not_captured", None)),
     ({"vendor_iban": None}, ("bank_account_not_captured", None)),
+    ({"invoice_number": "PO-4500012345"}, ("same_value_twice", "invoice_number")),
+    ({"po_number": "DE 287364519"}, ("same_value_twice", "vendor_vat_id")),
 ])
 def test_each_kind_of_problem(change, expected):
     assert expected in codes(check(parse_answer(answer(**change)), invoice_text()))
