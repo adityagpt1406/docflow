@@ -5,7 +5,7 @@
       "vendor_name": 1.0,
       "vendor_vat_id": 1.0,
       "vendor_iban": 1.0,
-      "invoice_number": 0.6667,
+      "invoice_number": 1.0,
       "invoice_date": 1.0,
       "due_date": 1.0,
       "po_number": 1.0,
@@ -14,8 +14,8 @@
       "tax_amount": 1.0,
       "total": 1.0
     },
-    "macro": 0.9697,
-    "all_fields_right": 0.6667
+    "macro": 1.0,
+    "all_fields_right": 1.0
   },
   "line_items": {
     "precision": 1.0,
@@ -32,13 +32,11 @@
   "agent": {
     "documents_revised": 3,
     "revisions": 3,
-    "revisions_kept": 1,
+    "revisions_kept": 0,
     "fields_fixed": 0,
-    "fields_broken": 1,
-    "passed_all_checks": 0.3333,
-    "passed_checks_but_wrong": [
-      "doc_0003"
-    ],
+    "fields_broken": 0,
+    "passed_all_checks": 0.0,
+    "passed_checks_but_wrong": [],
     "precision_when_checks_pass": 0.0,
     "flagged_and_actually_wrong": 0.0
   },
@@ -50,23 +48,23 @@
     },
     "modern_en": {
       "documents": 1,
-      "macro": 0.9091,
-      "all_fields_right": 0.0
+      "macro": 1.0,
+      "all_fields_right": 1.0
     }
   },
   "by_format": {
     "pdf": {
       "documents": 3,
-      "macro": 0.9697,
-      "all_fields_right": 0.6667
+      "macro": 1.0,
+      "all_fields_right": 1.0
     }
   },
   "performance": {
-    "seconds_p50": 141.71,
-    "seconds_p95": 194.13,
+    "seconds_p50": 63.68,
+    "seconds_p95": 69.01,
     "model_calls_per_document": 2.0,
-    "tokens_in_per_document": 4919,
-    "tokens_out_per_document": 909,
+    "tokens_in_per_document": 4935,
+    "tokens_out_per_document": 906,
     "failed": []
   },
   "meta": {
@@ -76,7 +74,7 @@
     "page_images": true,
     "documents": 3,
     "dataset": "evals/datasets/invoices_v1",
-    "wall_seconds": 421.4,
-    "generated_at": "2026-12-09 17:26:51"
+    "wall_seconds": 196.9,
+    "generated_at": "2026-12-09 17:48:56"
   }
 }

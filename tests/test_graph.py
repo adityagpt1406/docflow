@@ -56,9 +56,20 @@ def test_the_po_number_is_not_taken_as_the_invoice_number(tmp_path):
     text = invoice_text(number="")
     model = ScriptedModel(answer(invoice_number="PO-4500012345"), answer(invoice_number=None))
     doc = make_app(tmp_path, model).process_file(text.encode(), "a.txt")
-    assert "same_value_twice" in [p["code"] for p in doc.steps[0]["problems"]]
+    assert "misused_value" in [p["code"] for p in doc.steps[0]["problems"]]
     assert outcomes(doc)[:2] == ["read", "kept"] and doc.invoice.invoice_number is None
     assert doc.invoice.po_number == "PO-4500012345" and doc.status == "needs_attention"
+
+
+def test_a_date_is_not_taken_as_the_invoice_number(tmp_path):
+    """Real run, doc_0003 again: the first read rightly left the invoice number empty; asked to look again, the
+    model filled it with the invoice date. That revision must be discarded."""
+    text = invoice_text(number="")
+    model = ScriptedModel(answer(invoice_number=None), answer(invoice_number="2026-11-02"))
+    doc = make_app(tmp_path, model).process_file(text.encode(), "a.txt")
+    assert outcomes(doc) == ["read", "discarded"] and doc.invoice.invoice_number is None
+    assert doc.steps[1]["problems"][0]["code"] == "misused_value"
+    assert "keep null: that is a correct answer" in model.feedback(1)
 
 
 def test_a_document_that_does_not_add_up_keeps_the_printed_values(tmp_path):

@@ -26,11 +26,18 @@ def test_a_correct_reading_has_no_problems():
     ({"vendor_name": "Southwind Supplies"}, ("not_on_page", "vendor_name")),
     ({"subtotal": None}, ("amount_not_captured", None)),
     ({"vendor_iban": None}, ("bank_account_not_captured", None)),
-    ({"invoice_number": "PO-4500012345"}, ("same_value_twice", "invoice_number")),
-    ({"po_number": "DE 287364519"}, ("same_value_twice", "vendor_vat_id")),
+    ({"invoice_number": "PO-4500012345"}, ("misused_value", "invoice_number")),
+    ({"po_number": "DE 287364519"}, ("misused_value", "po_number")),
+    ({"invoice_number": "2026-11-02"}, ("misused_value", "invoice_number")),
+    ({"invoice_number": "02.11.2026", "invoice_date": "2026-11-02"}, ("misused_value", "invoice_number")),
 ])
 def test_each_kind_of_problem(change, expected):
     assert expected in codes(check(parse_answer(answer(**change)), invoice_text()))
+
+
+def test_document_numbers_that_merely_look_like_dates_are_fine():
+    text = invoice_text(number="12-34-5678")
+    assert check(parse_answer(answer(invoice_number="12-34-5678")), text) == []
 
 
 def test_arithmetic_that_does_not_add_up():

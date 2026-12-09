@@ -17,13 +17,13 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-from docflow.normalize import find_ibans, normalize_reading
+from docflow.normalize import find_ibans, normalize_reading, parse_date
 from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIELDS, FieldValue, Reading, Span
 
 # A revision is kept only if it lowers the total weight of the problems. A value that isn't on the page weighs
 # more than an empty field: when an invoice really doesn't print an invoice number, the honest blank must beat
 # an invented one.
-WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "same_value_twice": 4,
+WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "misused_value": 4,
            "amounts_do_not_add_up": 2, "line_items_do_not_add_up": 1, "amount_not_captured": 1,
            "bank_account_not_captured": 1}
 MAX_PROBLEMS = 12
@@ -35,8 +35,10 @@ MONTHS_DE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "Augu
 SYMBOLS = {"USD": ["$", "US$"], "EUR": ["€"], "GBP": ["£"], "INR": ["₹", "Rs"], "JPY": ["¥"], "CAD": ["C$", "CA$"],
            "AUD": ["A$", "AU$"]}
 IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number"})
-# One printed number can't be two things: the invoice number is never the PO number, the tax ID or the IBAN.
+# One printed value can't be two things: the invoice number is never the PO number, a date, the tax ID or the IBAN.
 DISTINCT_FIELDS = ("invoice_number", "po_number", "vendor_vat_id", "vendor_iban")
+DATE_SHAPE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\.? ?[A-Za-zä]{3,9}\.? \d{4}"
+                        r"|[A-Za-z]{3,9} \d{1,2},? \d{4}")
 
 
 @dataclass
@@ -198,8 +200,9 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> 
     problems: list[Problem] = []
     for name in REQUIRED_FIELDS:
         if not (reading.field(name).raw or "").strip():
-            problems.append(Problem("missing_required", f"{name} is empty. Every invoice prints one: look again, "
-                                    "in any language or position on the page.", name))
+            problems.append(Problem("missing_required", f"{name} is empty. If the document prints it anywhere, in "
+                                    "any language or position, record it. If it really isn't printed, keep null: "
+                                    "that is a correct answer, and never use another field's value instead.", name))
     for name in FIELD_NAMES:
         raw = reading.field(name).raw
         if raw and draft.field(name).value is None and (name in AMOUNT_FIELDS or name in DATE_FIELDS
@@ -207,18 +210,7 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> 
             kind = "an amount" if name in AMOUNT_FIELDS else "a date" if name in DATE_FIELDS else "a currency"
             problems.append(Problem("unreadable_value", f"{name} = {raw!r} can't be read as {kind}. Copy only the "
                                     "value as printed, without labels or other words.", name))
-    seen: dict[str, str] = {}
-    for name in DISTINCT_FIELDS:
-        key = re.sub(r"[^A-Z0-9]", "", (draft.field(name).value or "").upper())
-        if key and key in seen:
-            first = seen[key]
-            problems.append(Problem("same_value_twice", f"{first} and {name} are both {reading.field(name).raw!r}, "
-                                    "but they are different things: the invoice number is the seller's number for "
-                                    "this invoice, never the buyer's PO number, a tax ID or a bank account. Decide "
-                                    "which field this value belongs to; if the other one isn't printed, use null.",
-                                    "invoice_number" if "invoice_number" in (first, name) else name))
-        elif key:
-            seen[key] = name
+    problems += _misused_values(reading)
     has_text = bool(text.strip())
     if has_text:
         for name, found in ground(text, draft).items():
@@ -230,6 +222,37 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> 
     if has_text:
         problems += _not_captured(draft, text)
     return problems[:MAX_PROBLEMS]
+
+
+def _compact(value: str | None) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
+
+
+def _misused_values(reading: Reading) -> list[Problem]:
+    """One printed value can't be two things, and a date is not a document number."""
+    out: list[Problem] = []
+    flagged: set[str] = set()
+    for name in DISTINCT_FIELDS:
+        raw = reading.field(name).raw
+        key = _compact(raw)
+        if not key or name in flagged:
+            continue
+        if (name in ("invoice_number", "po_number") and DATE_SHAPE.fullmatch((raw or "").strip())
+                and parse_date(raw).value is not None):
+            out.append(Problem("misused_value", f"{name} = {raw!r} is a date, not a document number. If no {name} "
+                               "is printed, use null.", name))
+            flagged.add(name)
+            continue
+        others = (o for o in FIELD_NAMES if o != name and o not in flagged and _compact(reading.field(o).raw) == key)
+        other = next(others, None)
+        if other:
+            target = "invoice_number" if "invoice_number" in (name, other) else name
+            out.append(Problem("misused_value", f"{name} and {other} are both {raw!r}, but they are different things: "
+                               "the invoice number is the seller's number for this invoice, never the buyer's PO "
+                               "number, a date, a tax ID or a bank account. Decide which field this value belongs to; "
+                               "if the other one isn't printed, use null.", target))
+            flagged.update({name, other})
+    return out
 
 
 def _arithmetic(draft: Reading, tolerance: Decimal) -> list[Problem]:

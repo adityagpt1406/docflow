@@ -1,19 +1,19 @@
 # DocFlow eval: qwen2.5vl:7b
 
-3 documents, up to 2 revisions, page images on, 2026-12-09 17:26:51.
+3 documents, up to 2 revisions, page images on, 2026-12-09 17:48:56.
 
 | Metric | Result |
 |---|---|
-| Field accuracy (macro, 3 invoices) | 97.0% |
-| Invoices with every field right | 66.7% |
+| Field accuracy (macro, 3 invoices) | 100.0% |
+| Invoices with every field right | 100.0% |
 | Line items F1 (precision / recall) | 100.0% (100.0% / 100.0%) |
 | Invoice vs. not-invoice accuracy | 100.0% |
-| Invoices that passed every check | 33.3% |
+| Invoices that passed every check | 0.0% |
 | ...of which every field is right | 0.0% |
 | Flagged for a check that really had a wrong field | 0.0% |
-| Documents the agent revised (revisions kept / run) | 3 (1 / 3) |
-| Fields the agent's revisions fixed / broke | 0 / 1 |
-| Seconds per document, p50 / p95 | 141.71 / 194.13 |
+| Documents the agent revised (revisions kept / run) | 3 (0 / 3) |
+| Fields the agent's revisions fixed / broke | 0 / 0 |
+| Seconds per document, p50 / p95 | 63.68 / 69.01 |
 | Model calls per document | 2.0 |
 | Failed documents | 0 |
 
@@ -24,7 +24,7 @@
 | vendor_name | 100.0% |
 | vendor_vat_id | 100.0% |
 | vendor_iban | 100.0% |
-| invoice_number | 66.7% |
+| invoice_number | 100.0% |
 | invoice_date | 100.0% |
 | due_date | 100.0% |
 | po_number | 100.0% |
@@ -38,14 +38,10 @@
 | | Documents | Field accuracy | Every field right |
 |---|---|---|---|
 | compact | 2 | 100.0% | 100.0% |
-| modern_en | 1 | 90.9% | 0.0% |
+| modern_en | 1 | 100.0% | 100.0% |
 
 ## By format
 
 | | Documents | Field accuracy | Every field right |
 |---|---|---|---|
-| pdf | 3 | 97.0% | 66.7% |
-
-## Passed every check but has a wrong field
-
-doc_0003
+| pdf | 3 | 100.0% | 100.0% |

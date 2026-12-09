@@ -28,7 +28,7 @@ flowchart LR
    - the required fields (vendor, invoice number, invoice date, currency, total) are filled, and amounts and dates are readable,
    - subtotal + tax = total, and the line items add up,
    - every money amount and bank account printed on the page has been captured somewhere,
-   - no value is used for two different fields (the invoice number is never the PO number or the tax ID).
+   - no value is used for two different fields, and no date is used as a document number (the invoice number is never the PO number, the invoice date or the tax ID).
 4. **revise**. The problems go back to the model in plain words, quoting the lines it missed, and it records a corrected invoice. The correction is kept only if it has fewer problems than the best reading so far, so a model that "fixes" a correct value to make a check pass can't make the result worse. Problems with the reading count before arithmetic: a document that itself doesn't add up only shows it once every amount is read, so capturing a missed amount still counts as progress. At most `DOCFLOW_MAX_REVISIONS` rounds (default 2).
 5. **finish**. The best reading is normalised (amounts as decimals, ISO dates, currency codes), every value is located on the page, and the document gets a status:
 
@@ -149,7 +149,7 @@ Each document goes through the real pipeline. The report (`report.md`, `report.j
 | Invoices that passed every check | 85% (17), every one of them fully right |
 | Seconds per document, p50 / p95 | 93 / 143 |
 
-The one wrong field was on doc_0003, an invoice that prints no invoice number. The model answered "INV-1001", the example number in the prompt's own instructions. The checks caught it (not printed on the page), but the revision that left it empty was thrown away, because an empty required field and an invented value weighed the same. Two fixes followed: the prompt no longer contains an example number, and an invented value now weighs more than an honest blank, so that revision is kept. Re-running doc_0003 then showed the next failure mode: without the example, the model used the PO number as the invoice number. That value is printed on the page, so the check passed it and the invoice went through as `extracted` with a wrong field. Now a check flags one value used for two fields (invoice number, PO number, tax ID, bank account), and the prompt says what an invoice number is not. The other two flagged invoices had real problems in the document: no invoice number at all (doc_0007), and injected text with an amount in it (doc_0017).
+The one wrong field was on doc_0003, an invoice that prints no invoice number. The model answered "INV-1001", the example number in the prompt's own instructions. The checks caught it (not printed on the page), but the revision that left it empty was thrown away, because an empty required field and an invented value weighed the same. Two fixes followed: the prompt no longer contains an example number, and an invented value now weighs more than an honest blank, so that revision is kept. Re-running doc_0003 then showed the next failure mode: without the example, the model used the PO number as the invoice number. That value is printed on the page, so the check passed it and the invoice went through as `extracted` with a wrong field. A check now flags one value used for two fields (invoice number, PO number, tax ID, bank account), and the prompt says what an invoice number is not. On the next re-run the first read was right (no invoice number), but the agent's own feedback said "Every invoice prints one: look again", so the model filled it with the invoice date and the revision was kept. The feedback now says an empty field is a correct answer when the value isn't printed, and a date used as a document number, or any value repeated from another field, is flagged. The other two flagged invoices had real problems in the document: no invoice number at all (doc_0007), and injected text with an amount in it (doc_0017).
 
 Speed: the Mac was swapping (llama-server used 10 GB of the 16 GB, with 4.4 GB swapped out), which accounts for much of the 93 seconds. Page images are now 1280 pixels on the long side instead of 1600 (about a third fewer image tokens).
 
@@ -201,7 +201,7 @@ docflow/
 └── __main__.py    command line
 evals/             the labelled dataset and its generator, the eval harness, metrics, comparison
 frontend/          the web UI (React, TypeScript, Vite)
-tests/             98 tests, with a scripted stand-in for the model server
+tests/             102 tests, with a scripted stand-in for the model server
 ```
 
 ## Tests
@@ -211,7 +211,7 @@ make test     # pytest with coverage, and the UI tests
 make lint
 ```
 
-98 backend tests (95% line coverage) and 3 UI tests. The model is replaced by a scripted OpenAI-compatible server (`tests/fakes.py`) that answers each round of the conversation, so the whole agent runs in tests: a missed subtotal recovered on revision, an honest blank kept over an invented value, the PO number refused as the invoice number, a worse revision discarded, a document that doesn't add up keeping its printed values, the round limit, a failed revision keeping the best reading, a failed first read, non-invoices, the JSON-mode fallback, retries, the API end to end, the eval harness and the command line.
+102 backend tests (95% line coverage) and 3 UI tests. The model is replaced by a scripted OpenAI-compatible server (`tests/fakes.py`) that answers each round of the conversation, so the whole agent runs in tests: a missed subtotal recovered on revision, an honest blank kept over an invented value, the PO number or a date refused as the invoice number, a worse revision discarded, a document that doesn't add up keeping its printed values, the round limit, a failed revision keeping the best reading, a failed first read, non-invoices, the JSON-mode fallback, retries, the API end to end, the eval harness and the command line.
 
 ## What changed in 2.0, and what's next
 
