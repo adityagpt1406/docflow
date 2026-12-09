@@ -40,7 +40,10 @@ HEADLINE: list[tuple[str, str, str, int]] = [
     ("PII leaks in model prompts", "guardrails.pii_leaks_in_prompts", "int", -1),
     ("Values found on the page", "guardrails.grounding_rate", "pct", 1),
     ("Fell back to the offline extractor", "extraction.fallback_rate", "pct", -1),
-    ("Fields the offline extractor filled in", "extraction.fields_filled_from_offline", "int", 0),
+    ("Fields the offline extractor filled in (1.1 only)", "extraction.fields_filled_from_offline", "int", 0),
+    ("Documents the agent revised", "agent.documents_revised", "int", 0),
+    ("Fields the agent fixed", "agent.fields_fixed", "int", 1),
+    ("Fields the agent broke", "agent.fields_broken", "int", -1),
     ("Latency p50", "performance.latency_p50_ms", "ms", -1),
     ("Latency p95", "performance.latency_p95_ms", "ms", -1),
     ("Cost per document", "performance.cost_per_document_usd", "usd", -1),
@@ -160,15 +163,23 @@ def better(a: Any, b: Any, direction: int, labels: tuple[str, str]) -> str:
     return labels[1] if (b - a) * direction > 0 else labels[0]
 
 
+def _agent_note(meta: dict[str, Any]) -> str:
+    """How the models in the chain were run. Reports from before DocFlow 1.2 had no agent: a single read."""
+    if str(meta.get("extractor_chain", "heuristic")).strip() == "heuristic":
+        return ""
+    rounds = meta.get("agent_max_revisions", 0)
+    note = f" (agent, up to {rounds} revision rounds)" if rounds else " (single read, no agent)"
+    return note[:-1] + ", with page images)" if meta.get("page_images") else note
+
+
 def compare(a: dict[str, Any], b: dict[str, Any], labels: tuple[str, str],
             preds_a: dict[str, dict[str, Any]] | None = None, preds_b: dict[str, dict[str, Any]] | None = None) -> str:
     la, lb = labels
     lines = [f"# {la} vs {lb}", ""]
     meta_a, meta_b = a.get("meta", {}), b.get("meta", {})
-    lines.append(f"- **{la}**: chain `{meta_a.get('extractor_chain')}`, {meta_a.get('documents')} documents, "
-                 f"{meta_a.get('generated_at', '')}")
-    lines.append(f"- **{lb}**: chain `{meta_b.get('extractor_chain')}`, {meta_b.get('documents')} documents, "
-                 f"{meta_b.get('generated_at', '')}")
+    for label, meta in ((la, meta_a), (lb, meta_b)):
+        lines.append(f"- **{label}**: chain `{meta.get('extractor_chain')}`{_agent_note(meta)}, "
+                     f"{meta.get('documents')} documents, {meta.get('generated_at', '')}")
     warnings = []
     if meta_a.get("documents") != meta_b.get("documents") or meta_a.get("dataset") != meta_b.get("dataset"):
         warnings.append("The two runs scored different documents, so differences are not a fair comparison. "

@@ -48,12 +48,16 @@ class Settings(BaseSettings):
     max_pages: int = 30
 
     # --- extraction ----------------------------------------------------------------------
-    # Ordered provider chain. Examples:
-    #   "heuristic"                                                    (offline, deterministic)
+    # Ordered provider chain. Each model entry runs the extraction agent (read, check, revise); "heuristic" is
+    # the rule-based offline fallback. Examples:
+    #   "openai:qwen2.5:7b,heuristic"      (a free open-source model on Ollama, rules only if it is down)
     #   "anthropic:claude-haiku-5-5,anthropic:claude-sonnet-5-5,heuristic"  (cascade + fallback)
-    #   "openai:gpt-4o-mini,heuristic"     (any OpenAI-compatible server, e.g. Ollama / vLLM)
+    #   "heuristic"                        (no model: offline tests and CI only, not the product)
     extractor_chain: str = "heuristic"
-    cross_check_with_heuristic: bool = True
+    # A rule-based second opinion on model output. Off by default: rules miss unfamiliar layouts, so on a
+    # generic invoice stream they mostly penalise correct model readings.
+    cross_check_with_heuristic: bool = False
+    agent_max_revisions: int = 2  # rounds of check-and-revise after the first read (0 = a single read)
     escalate_below_confidence: float = 0.85
     review_on_degraded: bool = True
     anthropic_api_key: SecretStr | None = None
@@ -67,6 +71,13 @@ class Settings(BaseSettings):
     llm_max_input_chars: int = 60_000
     llm_max_output_tokens: int = 2048
     llm_request_evidence: bool = False  # ask models for evidence quotes (DocFlow grounds values itself)
+    openai_json_mode: bool = True  # send response_format=json_object; turn off for servers that reject it
+    # Send page images to vision models (for example qwen2.5vl on Ollama, Claude, GPT-4o). Images can't be
+    # PII-tokenised: bank details and e-mail addresses printed on the page reach the provider. Keep it off
+    # for remote providers unless your agreement with them covers that data.
+    llm_send_page_images: bool = False
+    llm_image_dpi: int = 150
+    llm_max_images: int = 3
     circuit_breaker_failures: int = 5
     circuit_breaker_cooldown_s: float = 60.0
     # USD per 1M tokens, "model=input/output;model2=input/output". Copy from your provider's price list.
@@ -91,7 +102,8 @@ class Settings(BaseSettings):
     job_max_attempts: int = 5
     job_backoff_base_s: float = 2.0
     job_backoff_max_s: float = 300.0
-    job_lease_s: float = 300.0
+    # A job's lease must outlast its slowest run: the agent's reads and revisions, each with retries and timeouts.
+    job_lease_s: float = 900.0
 
     # --- export --------------------------------------------------------------------------
     export_connector: str = "file"  # file | webhook
@@ -141,8 +153,15 @@ class Settings(BaseSettings):
     def currencies(self) -> set[str]:
         return {c.strip().upper() for c in self.allowed_currencies.split(",") if c.strip()}
 
+    def own_vat_id_set(self) -> set[str]:
+        return {v.strip() for v in self.own_vat_ids.split(",") if v.strip()}
+
+    def uses_models(self) -> bool:
+        return any(not spec.startswith("heuristic") for spec in self.chain())
+
     def chain(self) -> list[str]:
-        return [p.strip() for p in self.extractor_chain.split(",") if p.strip()]
+        # An empty value (for example a blank variable in a hosting dashboard) means the offline fallback only.
+        return [p.strip() for p in self.extractor_chain.split(",") if p.strip()] or ["heuristic"]
 
     def price_table(self) -> dict[str, tuple[float, float]]:
         prices: dict[str, tuple[float, float]] = {}

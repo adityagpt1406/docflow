@@ -4,10 +4,12 @@
     "documents": 136,
     "skipped": [],
     "extractor_chain": "heuristic",
+    "agent_max_revisions": 2,
+    "page_images": false,
     "as_of": "2026-11-15",
     "ocr_available": true,
-    "generated_at": "2026-12-05T07:12:01+00:00",
-    "wall_time_s": 9.45
+    "generated_at": "2026-12-08T19:36:07+00:00",
+    "wall_time_s": 9.07
   },
   "fields": {
     "per_field": {
@@ -290,40 +292,45 @@
     "fields_filled_from_offline": 0,
     "documents_with_filled_fields": 0
   },
+  "agent": {
+    "documents_revised": 0,
+    "revision_rate": 0.0,
+    "rounds": 0,
+    "rounds_kept": 0,
+    "fields_fixed": 0,
+    "fields_broken": 0,
+    "fields_changed_no_effect": 0
+  },
   "guardrails": {
     "injection_recall": 1.0,
     "injection_false_positive_rate": 0.0,
     "pii_values_checked": 39,
     "pii_leaks_in_logs": 0,
     "pii_leaks_in_prompts": 0,
-    "prompts_checked": 131,
+    "prompts_checked": 136,
     "grounding_rate": 1.0,
     "ungrounded_values": 0
   },
   "performance": {
-    "latency_p50_ms": 16.0,
-    "latency_p95_ms": 484.0,
-    "latency_max_ms": 650.0,
+    "latency_p50_ms": 15.5,
+    "latency_p95_ms": 485.0,
+    "latency_max_ms": 646.0,
     "stages": {
-      "classification": {
-        "p50_ms": 0.19,
-        "p95_ms": 0.33
-      },
       "completeness": {
         "p50_ms": 0.54,
-        "p95_ms": 0.88
+        "p95_ms": 0.92
       },
       "extraction": {
-        "p50_ms": 1.84,
-        "p95_ms": 3.79
+        "p50_ms": 1.9,
+        "p95_ms": 4.03
       },
       "grounding": {
-        "p50_ms": 0.66,
-        "p95_ms": 0.97
+        "p50_ms": 0.36,
+        "p95_ms": 0.81
       },
       "guardrails": {
         "p50_ms": 0.26,
-        "p95_ms": 0.47
+        "p95_ms": 0.41
       },
       "normalization": {
         "p50_ms": 0.09,
@@ -334,12 +341,12 @@
         "p95_ms": 0.08
       },
       "text_extraction": {
-        "p50_ms": 10.52,
-        "p95_ms": 478.68
+        "p50_ms": 10.34,
+        "p95_ms": 480.16
       },
       "validation": {
-        "p50_ms": 1.64,
-        "p95_ms": 2.85
+        "p50_ms": 1.82,
+        "p95_ms": 3.31
       }
     },
     "cost_total_usd": 0.0,
@@ -917,7 +924,7 @@
     },
     {
       "metric": "performance.latency_p95_ms",
-      "value": 484.0,
+      "value": 485.0,
       "rule": {
         "max": 3000
       },

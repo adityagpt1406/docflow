@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from docflow.extraction.base import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, ExtractionResult
+from docflow.extraction.base import AMOUNT_FIELDS, DATE_FIELDS, ExtractionResult
 from docflow.guardrails.pii import find_ibans
 from docflow.normalize import (
     DAYFIRST_BY_CURRENCY,
@@ -63,6 +63,7 @@ def normalize_result(result: ExtractionResult) -> None:
 
 
 IBAN_LABEL_RE = re.compile(r"^\s*(?:iban|i\.b\.a\.n\.?)\s*[:#.\-]?\s*", re.IGNORECASE)
+# Set on values copied from the offline extractor by DocFlow 1.1 (kept so older stored results still score correctly).
 FILLED_REASON = "filled_from_offline_extractor"
 
 
@@ -75,23 +76,3 @@ def normalize_iban(raw: str) -> str | None:
     if found:
         return compact_upper(found[0].value)
     return compact_upper(IBAN_LABEL_RE.sub("", raw))
-
-
-def fill_missing_from(result: ExtractionResult, other: ExtractionResult | None) -> list[str]:
-    """Fill fields the primary extractor left empty with values the independent offline extractor found on the page.
-
-    The copied value keeps the offline extractor's own confidence and evidence span, then goes through exactly the
-    same grounding, validation, scoring and completeness checks as any other value. It never counts as the two
-    extractors agreeing (see scoring.compute_agreement): one extractor cannot confirm its own reading."""
-    if other is None:
-        return []
-    filled: list[str] = []
-    for name in FIELD_NAMES:
-        theirs = other.fields.get(name)
-        if result.field(name).value is not None or theirs is None or theirs.value is None or theirs.evidence is None:
-            continue
-        copy = theirs.model_copy(deep=True)
-        copy.reasons = [*copy.reasons, FILLED_REASON]
-        result.fields[name] = copy
-        filled.append(name)
-    return filled

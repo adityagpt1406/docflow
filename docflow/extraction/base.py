@@ -27,6 +27,9 @@ FIELD_NAMES: tuple[str, ...] = (
 )
 REQUIRED_FIELDS: tuple[str, ...] = ("vendor_name", "invoice_number", "invoice_date", "currency", "total")
 AMOUNT_FIELDS = frozenset({"subtotal", "tax_amount", "total"})
+# What the model may call a document. Only "invoice" is processed; everything else goes to a person.
+DOC_TYPES: tuple[str, ...] = ("invoice", "credit_note", "receipt", "purchase_order", "quote", "statement",
+                              "contract", "letter", "other")
 DATE_FIELDS = frozenset({"invoice_date", "due_date"})
 
 FIELD_DESCRIPTIONS: dict[str, str] = {
@@ -108,7 +111,9 @@ class ExtractionResult(BaseModel):
     usage: Usage = Field(default_factory=Usage)
     suspicious_instructions: bool = False
     degraded: bool = False
+    document_type: str | None = None  # the extractor's reading of what the document is (None: not reported)
     attempts: list[dict[str, Any]] = Field(default_factory=list)
+    agent_steps: list[dict[str, Any]] = Field(default_factory=list)  # the agent's read / check / revise trace
     warnings: list[str] = Field(default_factory=list)
 
     def field(self, name: str) -> FieldValue:
@@ -148,11 +153,20 @@ class InvoiceView:
 
 
 @dataclass
+class PageImage:
+    data: bytes
+    media_type: str = "image/png"
+
+
+@dataclass
 class ExtractionInput:
-    text: str  # normalised document text (local extractors only)
+    text: str  # normalised document text (never sent to a provider; local checks only)
     safe_text: str  # PII-tokenised text (the only text remote providers ever see)
     vault: PIIVault
     known_vendors: list[str] = field(default_factory=list)
+    # Page images for vision models. Only filled when DOCFLOW_LLM_SEND_PAGE_IMAGES is on: an image can't be
+    # tokenised, so any bank details or e-mail addresses printed on the page go to the provider with it.
+    images: list[PageImage] = field(default_factory=list)
 
 
 class ProviderError(Exception):

@@ -32,7 +32,7 @@ eval-gate:        ## same, but fail on any release-gate or baseline regression (
 	python -m evals.run --gate
 
 LLM_MODEL ?= docflow-llm
-eval-llm:         ## evaluate a local Ollama model (LLM_MODEL=...) and compare it with the offline extractor
+eval-llm:         ## evaluate the AI agent on a local Ollama model (LLM_MODEL=...) against the offline extractor
 	python -m evals.run --out evals/reports/offline
 	DOCFLOW_OPENAI_BASE_URL=$${DOCFLOW_OPENAI_BASE_URL:-http://127.0.0.1:11434/v1} DOCFLOW_LLM_TIMEOUT_S=300 \
 	DOCFLOW_LLM_MAX_RETRIES=1 DOCFLOW_CIRCUIT_BREAKER_FAILURES=1000 \

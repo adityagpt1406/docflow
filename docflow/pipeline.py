@@ -1,6 +1,9 @@
-"""Pipeline orchestration: text -> classify -> guardrails -> extract -> normalise -> ground ->
-validate -> score -> route -> persist. Every stage is timed (stored per document and exported
-to Prometheus) so the UI can show a per-document trace."""
+"""Pipeline orchestration: text -> guardrails -> AI agent (classify, read, self-check, revise) -> normalise ->
+ground -> validate -> score -> route -> persist. Every stage is timed (stored per document and exported to
+Prometheus) so the UI can show a per-document trace.
+
+The model decides what the document is and reads it; everything after that is deterministic and independent
+of the model, so a model mistake or a successful prompt injection can't approve a payment on its own."""
 
 from __future__ import annotations
 
@@ -18,14 +21,14 @@ from sqlalchemy.orm import Session
 
 from docflow.classify import classify
 from docflow.config import Settings
-from docflow.extraction.base import ExtractionInput, ExtractionResult, InvoiceView
-from docflow.extraction.postprocess import fill_missing_from, normalize_result
+from docflow.extraction.base import ExtractionInput, ExtractionResult, InvoiceView, PageImage
+from docflow.extraction.postprocess import normalize_result
 from docflow.extraction.router import ExtractorRouter
 from docflow.guardrails.completeness import check_completeness, completeness_reasons
 from docflow.guardrails.grounding import ground_result
 from docflow.guardrails.injection import InjectionResult, detect_injection
 from docflow.guardrails.pii import PIIVault
-from docflow.ingest.text import extract_text
+from docflow.ingest.text import extract_text, page_images
 from docflow.models import DocStatus, Document, Extraction, utcnow
 from docflow.normalize import invoice_number_key
 from docflow.observability import DOCS_ROUTED, GUARDRAIL_HITS, REVIEW_REASONS, STAGE_LATENCY, document_id_var
@@ -130,14 +133,10 @@ class Pipeline:
         flags = dict(doc.flags or {})
 
         with stage(timings, "text_extraction"):
-            extracted = extract_text(self.storage.get(doc.storage_key), doc.content_type)
+            original = self.storage.get(doc.storage_key)
+            extracted = extract_text(original, doc.content_type)
         doc.text, doc.page_count, doc.text_method = extracted.text, extracted.pages, extracted.method
         flags["text_warnings"] = extracted.warnings
-
-        with stage(timings, "classification"):
-            doc_type, type_conf = classify(extracted.text) if extracted.text.strip() else ("unknown", 0.0)
-        doc.doc_type = doc_type
-        flags["classification_confidence"] = type_conf
 
         with stage(timings, "guardrails"):
             injection: InjectionResult = detect_injection(extracted.text, extracted.zero_width_removed)
@@ -153,30 +152,60 @@ class Pipeline:
         result: ExtractionResult | None = None
         evaluation: Evaluation | None = None
         extra_reasons: list[str] = []
+        doc_type: str | None = None
         if not extracted.text.strip():
             extra_reasons.append("no_text_extracted")
-        elif doc_type == "invoice":
+            doc_type = "unknown"
+        else:
+            images: list[PageImage] = []
+            if self.settings.llm_send_page_images and self.router.has_remote:
+                with stage(timings, "page_images"):
+                    images = [PageImage(png) for png in page_images(
+                        original, doc.content_type, self.settings.llm_image_dpi, self.settings.llm_max_images)]
+                flags["page_images_sent"] = len(images)
             ref = DbReferenceData(session)
             with stage(timings, "extraction"):
-                out = self.router.extract(ExtractionInput(extracted.text, safe_text, vault, ref.vendor_names()))
+                out = self.router.extract(ExtractionInput(extracted.text, safe_text, vault, ref.vendor_names(),
+                                                          images))
             result = out.result
-            with stage(timings, "normalization"):
-                normalize_result(result)
-                if out.cross_check is not None:
-                    normalize_result(out.cross_check)
-                    filled = fill_missing_from(result, out.cross_check)
-                    if filled:
-                        flags["filled_from_offline"] = filled
-            evaluation = evaluate(session, self.settings, doc, result, extracted.text, timings, out.cross_check, today)
-            with stage(timings, "completeness"):
-                findings = check_completeness(extracted.text, result, self.settings.po_number_pattern,
-                                              {v.strip() for v in self.settings.own_vat_ids.split(",") if v.strip()})
-            flags["completeness"] = findings
-            extra_reasons += completeness_reasons(findings)
-            if result.suspicious_instructions:
-                GUARDRAIL_HITS.labels("llm_reported_injection").inc()
-            flags["grounding"] = evaluation.grounding
-            flags["agreement"] = evaluation.agreement
+            # The agent decides what the document is. Only when no model answered (offline fallback) do
+            # keyword rules decide, and those results always go to a person when a model was configured.
+            doc_type = result.document_type
+            if doc_type is None or result.provider == "heuristic":  # no model decided: keyword rules do
+                doc_type, flags["classification_confidence"] = classify(extracted.text)
+            flags["classification"] = {"document_type": doc_type, "by": result.provider}
+            if doc_type == "invoice" and result.provider != "heuristic":
+                # A second, rule-based opinion can only send a document to a person, never approve one: if the
+                # keyword rules clearly recognise another kind of document, someone checks the model's call.
+                rule_type, rule_confidence = classify(extracted.text)
+                flags["classification"]["rules"] = {"document_type": rule_type, "confidence": rule_confidence}
+                if rule_type not in ("invoice", "other"):
+                    extra_reasons.append(f"unsupported_document_type_suspected:{rule_type}")
+            flags["agent"] = result.agent_steps
+            flags["provider_attempts"] = result.attempts
+            flags["extraction_warnings"] = result.warnings
+            doc.provider = result.provider
+            doc.tokens_in, doc.tokens_out = result.usage.input_tokens, result.usage.output_tokens
+            doc.cost_usd = result.usage.cost_usd
+            if doc_type != "invoice":
+                result = None  # not something to pay: a person decides what to do with it
+            else:
+                with stage(timings, "normalization"):
+                    normalize_result(result)
+                    if out.cross_check is not None:
+                        normalize_result(out.cross_check)
+                evaluation = evaluate(session, self.settings, doc, result, extracted.text, timings,
+                                      out.cross_check, today)
+                with stage(timings, "completeness"):
+                    findings = check_completeness(extracted.text, result, self.settings.po_number_pattern,
+                                                  self.settings.own_vat_id_set())
+                flags["completeness"] = findings
+                extra_reasons += completeness_reasons(findings)
+                if result.suspicious_instructions:
+                    GUARDRAIL_HITS.labels("llm_reported_injection").inc()
+                flags["grounding"] = evaluation.grounding
+                flags["agreement"] = evaluation.agreement
+        doc.doc_type = doc_type
 
         issues = evaluation.issues if evaluation else []
         decision = decide(doc_type, result, issues, injection, self.settings, extra_reasons, today)
@@ -187,11 +216,6 @@ class Pipeline:
                                    data=result.model_dump(mode="json"), created_by=result.provider))
             doc.current_version = version
             apply_summary(doc, result, evaluation.vendor_match)
-            doc.provider = result.provider
-            doc.tokens_in, doc.tokens_out = result.usage.input_tokens, result.usage.output_tokens
-            doc.cost_usd = result.usage.cost_usd
-            flags["provider_attempts"] = result.attempts
-            flags["extraction_warnings"] = result.warnings
 
         doc.issues = [i.to_dict() for i in issues]
         doc.flags = flags

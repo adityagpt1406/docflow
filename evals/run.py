@@ -1,9 +1,12 @@
 """Eval harness: replays a labelled dataset through the *real* pipeline (ingest -> queue -> worker ->
 extraction -> validation -> routing -> export) and scores it.
 
-    python -m evals.run                         # heuristic chain, writes evals/reports/latest.*
+    python -m evals.run                         # offline rule-based chain (CI baseline), writes evals/reports/latest.*
     python -m evals.run --gate                  # exit 1 if any release gate or regression check fails
     DOCFLOW_ANTHROPIC_API_KEY=... python -m evals.run --chain "anthropic:claude-haiku-5-5,heuristic"
+    DOCFLOW_OPENAI_BASE_URL=http://localhost:11434/v1 python -m evals.run --chain "openai:qwen2.5:7b,heuristic"
+    python -m evals.run --chain "openai:qwen2.5vl:7b,heuristic" --images   # a vision model also sees the pages
+    python -m evals.run --chain ... --revisions 0                          # the model's first read only, no agent
 """
 
 from __future__ import annotations
@@ -24,7 +27,9 @@ import yaml
 from docflow.cli import seed_reference
 from docflow.config import Settings
 from docflow.container import build_components
-from docflow.extraction.base import FIELD_NAMES
+from docflow.extraction import agent as agent_module
+from docflow.extraction.base import FIELD_NAMES, ExtractionResult, FieldValue
+from docflow.extraction.postprocess import normalize_result
 from docflow.ingest.text import ocr_available
 from docflow.models import Document
 from docflow.observability import JsonFormatter, RedactingFilter
@@ -37,6 +42,8 @@ ROOT = Path(__file__).resolve().parent
 
 def _record(label: dict[str, Any], doc: Document, data: dict[str, Any] | None) -> m.Record:
     grounding = (doc.flags or {}).get("grounding", {})
+    steps = (doc.flags or {}).get("agent") or []
+    currency = (((data or {}).get("fields") or {}).get("currency") or {}).get("value")
     fields = {}
     if data:
         for name in FIELD_NAMES:
@@ -52,11 +59,28 @@ def _record(label: dict[str, Any], doc: Document, data: dict[str, Any] | None) -
         doc_confidence=doc.confidence or 0.0, latency_ms=float(doc.latency_ms or 0),
         stage_timings=doc.stage_timings or {}, cost_usd=doc.cost_usd or 0.0, tokens_in=doc.tokens_in or 0,
         tokens_out=doc.tokens_out or 0, provider=doc.provider,
-        filled=len((doc.flags or {}).get("filled_from_offline", [])))
+        filled=len((doc.flags or {}).get("filled_from_offline", [])),
+        agent_rounds=sum(s.get("step") == "revise" for s in steps),
+        agent_kept=sum(s.get("outcome") == "kept" for s in steps),
+        agent_changes=[_normalised_change(c, currency) for s in steps if s.get("outcome") == "kept"
+                       for c in s.get("changes", [])])
 
 
-def run(dataset: Path, chain: str, limit: int | None = None,
-        progress: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _normalised_change(change: dict[str, Any], currency: str | None) -> dict[str, Any]:
+    """The agent records changes as printed; score them the way final values are scored."""
+    def norm(raw: str | None) -> str | None:
+        if raw is None:
+            return None
+        result = ExtractionResult.empty("eval")
+        result.fields["currency"] = FieldValue(raw=currency, value=currency)
+        result.fields[change["field"]] = FieldValue(raw=raw, value=raw)
+        normalize_result(result)
+        return result.field(change["field"]).value
+    return {"field": change["field"], "before": norm(change.get("before")), "after": norm(change.get("after"))}
+
+
+def run(dataset: Path, chain: str, limit: int | None = None, progress: bool = False, revisions: int = 2,
+        images: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     manifest = json.loads((dataset / "manifest.json").read_text())
     labels = [json.loads(line) for line in (dataset / "labels.jsonl").read_text().splitlines() if line.strip()]
     labels = labels[:limit] if limit else labels
@@ -66,7 +90,8 @@ def run(dataset: Path, chain: str, limit: int | None = None,
 
     with tempfile.TemporaryDirectory() as tmp:
         settings = Settings(_env_file=None, env="test", database_url=f"sqlite:///{tmp}/eval.db", data_dir=Path(tmp),
-                            extractor_chain=chain, embedded_worker=False, export_connector="file", log_json=True)
+                            extractor_chain=chain, embedded_worker=False, export_connector="file", log_json=True,
+                            agent_max_revisions=revisions, llm_send_page_images=images)
         comps = build_components(settings)
         comps.pipeline.today_fn = lambda: as_of
         comps.db.create_all()
@@ -89,6 +114,14 @@ def run(dataset: Path, chain: str, limit: int | None = None,
             return original_extract(inp)
 
         comps.router.extract = recording_extract  # type: ignore[method-assign]
+        original_feedback = agent_module.feedback_message
+
+        def recording_feedback(problems, tokenize):  # the agent's feedback quotes the document: check it too
+            text = original_feedback(problems, tokenize)
+            prompts.append(text)
+            return text
+
+        agent_module.feedback_message = recording_feedback
         worker = Worker(comps, "eval")
         records: list[m.Record] = []
         predictions: list[dict[str, Any]] = []
@@ -118,6 +151,7 @@ def run(dataset: Path, chain: str, limit: int | None = None,
                                 "fields": {k: v["value"] for k, v in record.predicted_fields.items()}})
         wall_s = time.perf_counter() - started
         root.removeHandler(handler)
+        agent_module.feedback_message = original_feedback
         comps.db.engine.dispose()
 
     logs = log_stream.getvalue()
@@ -131,7 +165,8 @@ def run(dataset: Path, chain: str, limit: int | None = None,
 
     report: dict[str, Any] = {
         "meta": {"dataset": manifest["name"], "documents": len(records), "skipped": skipped,
-                 "extractor_chain": chain, "as_of": manifest["as_of"], "ocr_available": has_ocr,
+                 "extractor_chain": chain, "agent_max_revisions": revisions, "page_images": images,
+                 "as_of": manifest["as_of"], "ocr_available": has_ocr,
                  "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
                  "wall_time_s": round(wall_s, 2)},
         "fields": m.field_metrics(records),
@@ -141,6 +176,7 @@ def run(dataset: Path, chain: str, limit: int | None = None,
         "threshold_sweep": m.threshold_sweep(records),
         "classification": m.classification_metrics(records),
         "extraction": m.extraction_metrics(records),
+        "agent": m.agent_metrics(records),
         "guardrails": {
             "injection_recall": m._ratio(sum(flagged(r) for r in injection_docs), len(injection_docs)),
             "injection_false_positive_rate": m._ratio(sum(flagged(r) for r in other_docs), len(other_docs)),
@@ -211,6 +247,11 @@ def to_markdown(report: dict[str, Any]) -> str:
               f"{routing['signal_recall']}.", "", "| Planted problem | Caught | Total |", "|---|---|---|"]
     for signal, v in routing["signal_recall_by_type"].items():
         lines.append(f"| {signal} | {v['caught']} | {v['total']} |")
+    agent = report.get("agent") or {}
+    if agent.get("rounds"):
+        lines += ["", "## Agent", "", f"Revised {agent['documents_revised']} documents ({agent['rounds']} rounds, "
+                  f"{agent['rounds_kept']} kept). Fields fixed {agent['fields_fixed']}, broken "
+                  f"{agent['fields_broken']}, changed without effect {agent['fields_changed_no_effect']}."]
     lines += ["", "## Guardrails", "", f"Injection recall {g['injection_recall']}, false-positive rate "
               f"{g['injection_false_positive_rate']}, PII leaks in logs {g['pii_leaks_in_logs']}, in prompts "
               f"{g['pii_leaks_in_prompts']} ({g['pii_values_checked']} values checked), grounding rate "
@@ -226,12 +267,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "reports")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--progress", action="store_true", help="print progress every 10 documents")
+    parser.add_argument("--revisions", type=int, default=2,
+                        help="agent check-and-revise rounds after the first read (0: the model's first read only)")
+    parser.add_argument("--images", action="store_true", help="send page images to the model (vision models)")
     parser.add_argument("--gate", action="store_true", help="exit non-zero when a gate fails")
     parser.add_argument("--update-baseline", action="store_true")
     args = parser.parse_args(argv)
 
     logging.getLogger("docflow").setLevel(logging.INFO)
-    report, predictions = run(args.dataset, args.chain, args.limit, args.progress)
+    report, predictions = run(args.dataset, args.chain, args.limit, args.progress, args.revisions, args.images)
     config = yaml.safe_load((ROOT / "thresholds.yaml").read_text())
     baseline_path = ROOT.parent / config.get("regression", {}).get("baseline", "evals/baseline.json")
     baseline = json.loads(baseline_path.read_text()) if baseline_path.exists() else None

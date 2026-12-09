@@ -77,12 +77,7 @@ def test_transient_failures_retry_then_dead_letter(components, monkeypatch):
     assert job.status == "dead" and actions[-1] == "dead" and actions[0] == "retry"
 
 
-FULL_FIELDS = {"vendor_name": "Northwind Office Supplies GmbH", "vendor_vat_id": "DE287364519",
-               "vendor_iban": "[[IBAN_1]]", "invoice_number": "NW-1001", "invoice_date": "2026-11-02",
-               "due_date": "2026-12-02", "po_number": "PO-4500012345", "currency": "EUR", "subtotal": "165.00",
-               "tax_amount": "31.35", "total": "196.35"}
-ITEMS = [{"description": "Printer paper A4 (500 sheets)", "quantity": "10", "unit_price": "4.50", "amount": "45.00"},
-         {"description": "Toner cartridge black", "quantity": "2", "unit_price": "60.00", "amount": "120.00"}]
+from tests.fakes import FULL_FIELDS, ITEMS, ScriptedModel, openai_model, payload  # noqa: E402
 
 
 def llm_components(tmp_path, suspicious=False):
@@ -120,24 +115,14 @@ def test_model_reading_an_email_address_as_vendor_name_goes_to_review(tmp_path):
 
 
 # -- the first real qwen2.5:7b run, replayed: each of its mistake types, through the whole pipeline ----------
-def openai_chain(tmp_path, fields: dict, items=ITEMS):
-    import httpx
-
-    from docflow.extraction.llm import OpenAICompatibleExtractor
-
-    def handler(request):
-        payload = {"is_invoice": True, "suspicious_instructions": False, "line_items": items,
-                   "fields": {k: {"value": v, "confidence": 0.95} for k, v in fields.items()}}
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)},
-                                                      "finish_reason": "stop"}],
-                                         "usage": {"prompt_tokens": 1600, "completion_tokens": 500}})
-
-    model = OpenAICompatibleExtractor(model="docflow-llm", api_key=None, base_url="http://127.0.0.1:11434/v1",
-                                      timeout_s=5, max_retries=0, max_input_chars=60_000, max_output_tokens=2048,
-                                      temperature=0.0, prices={},
-                                      client=httpx.Client(transport=httpx.MockTransport(handler)))
-    router = ExtractorRouter([model, HeuristicExtractor()], 0.85, cross_check=True)
-    return make_components(make_settings(tmp_path), router=router)
+def openai_chain(tmp_path, fields: dict | None = None, items=ITEMS, *answers, max_revisions: int = 2,
+                 **settings_overrides):
+    model = ScriptedModel(*(answers or (payload(fields, items),)))
+    router = ExtractorRouter([openai_model(model, max_revisions=max_revisions), HeuristicExtractor()], 0.85,
+                             cross_check=False)
+    components = make_components(make_settings(tmp_path, **settings_overrides), router=router)
+    components.model = model
+    return components
 
 
 def test_iban_copied_with_its_label_is_fixed_and_exported(tmp_path):
@@ -146,14 +131,17 @@ def test_iban_copied_with_its_label_is_fixed_and_exported(tmp_path):
     assert doc.status == "exported"  # before the fix: iban_invalid_checksum sent it to review
 
 
-def test_subtotal_the_model_skipped_is_filled_from_the_page(tmp_path):
-    components = openai_chain(tmp_path, FULL_FIELDS | {"subtotal": None})
+def test_agent_gets_the_subtotal_the_model_skipped_and_the_invoice_goes_through(tmp_path):
+    """doc_0038 in run 1: the model skipped "Net Total". The agent's completeness check sends the unread line
+    back, the model records it, and the corrected invoice is approved: no rule-based reader involved."""
+    components = openai_chain(tmp_path, None, ITEMS, payload(FULL_FIELDS | {"subtotal": None}), payload(FULL_FIELDS))
     doc = process(components, invoice_text().replace("Subtotal 165.00", "Net Total 165.00").encode(), "invoice.txt")
-    assert doc.status == "exported" and doc.flags["filled_from_offline"] == ["subtotal"]
+    assert doc.status == "exported" and doc.provider == "openai:docflow-llm"
+    assert [step.get("outcome") for step in doc.flags["agent"]] == [None, "kept"]
+    assert "Net Total 165.00" in components.model.feedback(1)
     with components.db.session() as s:
         stored = s.scalar(select(Extraction).where(Extraction.document_id == doc.id))
-    subtotal = stored.data["fields"]["subtotal"]
-    assert subtotal["value"] == "165.00" and "filled_from_offline_extractor" in subtotal["reasons"]
+    assert stored.data["fields"]["subtotal"]["value"] == "165.00" and stored.data["agent_steps"]
 
 
 def test_due_date_calculated_from_payment_terms_still_goes_to_review(tmp_path):
@@ -169,3 +157,75 @@ def test_attacker_iban_from_an_injected_instruction_is_stopped(tmp_path):
                   invoice_text(extra=attack).encode(), "invoice.txt")
     assert doc.status == "needs_review"
     assert {"prompt_injection_suspected", "validation:iban_mismatch"} <= set(doc.route_reasons)
+
+
+# -- AI-first: the model decides what a document is, in any language ------------------------------------------
+SPANISH = """Northwind Office Supplies GmbH
+Hauptstrasse 12, 10115 Berlin
+NIF/IVA: DE287364519
+FACTURA
+Factura n.º NW-2002
+Fecha de emisión: 2026-11-03
+Vencimiento: 2026-12-03
+Pedido: PO-4500012345
+Cliente: Acme Robotics Corp
+Concepto Cant. Precio Importe
+Papel de impresora A4 10 4.50 45.00
+Base imponible 45.00 EUR
+IVA 21% 9.45 EUR
+Importe total 54.45 EUR
+Cuenta bancaria: IBAN DE89 3704 0044 0532 0130 00
+"""
+
+
+def test_an_invoice_in_a_language_no_rule_knows_is_read_by_the_agent(tmp_path):
+    from docflow.classify import classify
+
+    assert classify(SPANISH)[0] != "invoice"  # keyword rules would have skipped this invoice entirely
+    fields = FULL_FIELDS | {"invoice_number": "NW-2002", "invoice_date": "2026-11-03", "due_date": "2026-12-03",
+                            "subtotal": "45.00", "tax_amount": "9.45", "total": "54.45"}
+    items = [{"description": "Papel de impresora A4", "quantity": "10", "unit_price": "4.50", "amount": "45.00"}]
+    doc = process(openai_chain(tmp_path, fields, items), SPANISH.encode(), "factura.txt")
+    assert doc.doc_type == "invoice" and doc.flags["classification"]["by"] == "openai:docflow-llm"
+    assert doc.status == "exported" and str(doc.total) == "54.45"
+
+
+def test_a_document_the_model_says_is_not_an_invoice_goes_to_a_person(tmp_path):
+    components = openai_chain(tmp_path, {}, [], payload({}, [], doc_type="credit_note"))
+    doc = process(components, invoice_text().encode(), "credit.txt")
+    assert doc.doc_type == "credit_note" and doc.status == "needs_review"
+    assert "unsupported_document_type:credit_note" in doc.route_reasons and doc.tokens_in == 1600
+    with components.db.session() as s:
+        assert s.scalar(select(Extraction).where(Extraction.document_id == doc.id)) is None
+
+
+def test_the_agent_never_sees_the_vendor_master(tmp_path):
+    """A fraudulent invoice with new bank details: the model must not be told the bank account on file (it could
+    copy it over the printed one and hide the fraud). The mismatch is caught afterwards, independently."""
+    fraud_iban = "GB33 BUKB 2020 1555 5555 55"
+    text = invoice_text(iban=fraud_iban, subtotal="165.00", total="196.35")
+    components = openai_chain(tmp_path, None, ITEMS, payload(FULL_FIELDS | {"subtotal": None}), payload(FULL_FIELDS))
+    doc = process(components, text.encode(), "invoice.txt")
+    sent = json.dumps(components.model.requests)
+    assert "DE89370400440532013000" not in sent and "DE89 3704" not in sent and "GB33" not in sent
+    assert doc.status == "needs_review" and "validation:iban_mismatch" in doc.route_reasons
+
+
+def test_page_images_go_to_vision_models_only_when_switched_on(tmp_path):
+    pdf = render_pdf(invoice_text())
+    on = openai_chain(tmp_path / "on", FULL_FIELDS, ITEMS, llm_send_page_images=True)
+    doc = process(on, pdf, "invoice.pdf")
+    first = on.model.requests[0]["messages"][1]["content"]
+    assert doc.flags["page_images_sent"] == 1 and first[0]["image_url"]["url"].startswith("data:image/png;base64,")
+    off = openai_chain(tmp_path / "off", FULL_FIELDS, ITEMS)
+    doc = process(off, pdf, "invoice.pdf")
+    assert "page_images_sent" not in doc.flags and isinstance(off.model.requests[0]["messages"][1]["content"], str)
+
+
+def test_a_rule_based_second_opinion_can_send_the_models_document_type_to_a_person(tmp_path):
+    receipt = ("RECEIPT\nNorthwind Office Supplies GmbH\nThank you for your purchase\nReceipt no: R-77\n"
+               "Date: 2026-11-02\nPaid by card: 196.35 EUR\nThank you for your purchase\n")
+    doc = process(openai_chain(tmp_path, FULL_FIELDS), receipt.encode(), "receipt.txt")
+    assert doc.doc_type == "invoice" and doc.status == "needs_review"
+    assert "unsupported_document_type_suspected:receipt" in doc.route_reasons
+    assert doc.flags["classification"]["rules"]["document_type"] == "receipt"

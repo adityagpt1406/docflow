@@ -1,6 +1,6 @@
 # Eval report: invoices_v1
 
-Chain `heuristic`, 136 documents, as of 2026-11-15, generated 2026-12-05T07:12:01+00:00.
+Chain `heuristic`, 136 documents, as of 2026-11-15, generated 2026-12-08T19:36:07+00:00.
 
 ## Release gates
 
@@ -19,7 +19,7 @@ Chain `heuristic`, 136 documents, as of 2026-11-15, generated 2026-12-05T07:12:0
 | line_items.f1 | 0.9939 | min 0.95 | pass |
 | routing.stp_rate_eligible | 0.8481 | min 0.8 | pass |
 | calibration.ece | 0.0444 | max 0.08 | pass |
-| performance.latency_p95_ms | 484.0 | max 3000 | pass |
+| performance.latency_p95_ms | 485.0 | max 3000 | pass |
 
 ## Field accuracy
 

@@ -103,8 +103,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{name:<16} {short(expected, 30):<30} {short(fv.value, 30):<30} {fv.confidence:>5.2f}  {mark}")
     print(f"\n{right} of {len(FIELD_NAMES)} fields right; {len(result.line_items)} line items read "
           f"({len(label.get('line_items', []))} on the invoice).")
+    rounds = [step for step in result.agent_steps if step.get("step") == "revise"]
+    if rounds:
+        kept = sum(step.get("outcome") == "kept" for step in rounds)
+        print(f"The agent asked for {len(rounds)} revision{'s' if len(rounds) > 1 else ''}; kept {kept}.")
     print("Confidence here is before DocFlow's checks; the pipeline raises or lowers it with grounding, "
-          "arithmetic, the vendor master and the cross-check.")
+          "arithmetic and the vendor master.")
     summary.update(ok=True, provider=result.provider, fell_back=fell_back, seconds=round(seconds, 2),
                    fields_right=right, fields_total=len(FIELD_NAMES), tokens_in=result.usage.input_tokens,
                    tokens_out=result.usage.output_tokens, attempts=result.attempts)

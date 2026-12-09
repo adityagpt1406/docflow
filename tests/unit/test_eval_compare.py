@@ -78,3 +78,20 @@ def test_document_by_document_changes(tmp_path):
     out = tmp_path / "c.md"
     assert main([str(tmp_path / "a"), str(tmp_path / "b"), "--out", str(out)]) == 0
     assert "Invoices that changed route (1)" in out.read_text()
+
+
+def test_comparison_says_how_each_model_run_was_made():
+    from evals.compare import _agent_note
+
+    assert _agent_note({"extractor_chain": "heuristic"}) == ""
+    assert _agent_note({"extractor_chain": "openai:m,heuristic"}) == " (single read, no agent)"  # a 1.1 report
+    assert _agent_note({"extractor_chain": "openai:m", "agent_max_revisions": 2}) == " (agent, up to 2 revision rounds)"
+    assert _agent_note({"extractor_chain": "openai:m", "agent_max_revisions": 2, "page_images": True}).endswith(
+        "rounds, with page images)")
+
+
+def test_a_blank_chain_means_the_offline_fallback():
+    from docflow.config import Settings
+
+    assert Settings(_env_file=None, extractor_chain=" ").chain() == ["heuristic"]
+    assert Settings(_env_file=None, extractor_chain="openai:m,heuristic").uses_models()

@@ -308,7 +308,7 @@ def test_unusable_model_output_is_a_retryable_provider_error(content, finish, me
 
 # -- fixes from the first real qwen2.5:7b run (evals/reports/colab/qwen2.5-7b-run1) -------------------
 from docflow.extraction.llm import invoice_schema, system_prompt  # noqa: E402
-from docflow.extraction.postprocess import FILLED_REASON, fill_missing_from, normalize_iban  # noqa: E402
+from docflow.extraction.postprocess import normalize_iban  # noqa: E402
 
 # Label wording used only by the holdout ("unseen layout") invoices. Putting any of it in the prompt would
 # teach the model the test, so the holdout would stop measuring unfamiliar layouts.
@@ -348,15 +348,3 @@ def test_evidence_quotes_are_off_by_default():
     anthropic(handler).extract(llm_input("x"))
     assert "evidence" not in json.dumps(seen["body"]["tools"][0]["input_schema"])
     assert "due_date is null" in seen["body"]["system"]
-
-
-def test_offline_extractor_fills_only_fields_the_model_left_empty():
-    text = invoice_text().replace("Subtotal 165.00", "Net Total 165.00")
-    offline = extract(text)
-    model = extract(text)
-    model.fields["subtotal"].value = None  # doc_0038: the model skipped "Net Total"
-    model.fields["total"].value = "999.00"  # a value the model did read is never overwritten
-    assert fill_missing_from(model, offline) == ["subtotal"]
-    assert model.fields["subtotal"].value == "165.00" and FILLED_REASON in model.fields["subtotal"].reasons
-    assert model.fields["subtotal"].evidence == offline.fields["subtotal"].evidence
-    assert model.fields["total"].value == "999.00" and fill_missing_from(model, None) == []

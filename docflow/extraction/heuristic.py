@@ -1,10 +1,12 @@
-"""Deterministic, offline, rule-based invoice extractor.
+"""Deterministic, offline, rule-based invoice extractor: the fallback, not the product.
 
-Roles in production:
-* zero-cost primary extractor for well-structured documents,
-* fallback when every LLM provider is down (the pipeline keeps flowing, just more reviews),
-* independent cross-check of LLM output (agreement raises confidence, disagreement lowers it),
-* reproducible baseline for CI evals (no API keys, no network, no flakiness).
+DocFlow reads invoices with an AI agent (``docflow.extraction.agent``). Label rules like the ones here only
+cover layouts someone wrote a rule for, so this extractor has three narrow jobs:
+* fallback when every model provider is down: the pipeline keeps flowing, and each result is marked
+  ``degraded`` so it always goes to a person,
+* reproducible baseline for CI evals (no API keys, no network, no flakiness),
+* optional independent cross-check of model output (``DOCFLOW_CROSS_CHECK_WITH_HEURISTIC``, off by default,
+  because a rule-based reader that misses unfamiliar layouts would mostly penalise correct model readings).
 
 Approach: find label occurrences ("Invoice No", "Rechnungsnummer", "Total Due" ...) across the
 whole text, resolve overlaps longest-first (so "Due Date" never matches the generic "date"),
@@ -17,6 +19,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from docflow.classify import classify
 from docflow.extraction.base import (
     ExtractionInput,
     ExtractionResult,
@@ -259,6 +262,7 @@ class HeuristicExtractor:
                     value=f.value.replace(" ", ""), raw=f.value, confidence=0.8,
                     evidence=Span(start=f.start, end=f.end), reasons=["unlabelled_iban"], source=self.name)
         result.line_items = self._line_items(text)
+        result.document_type = classify(text)[0] if text.strip() else "other"
         return result
 
     # -- candidates --------------------------------------------------------------------

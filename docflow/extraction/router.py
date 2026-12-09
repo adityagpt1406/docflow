@@ -1,10 +1,11 @@
-"""Provider chain: cost-aware cascade with circuit breakers and graceful degradation.
+"""Provider chain: cost-aware cascade of extraction agents with circuit breakers and graceful degradation.
 
 Chain "anthropic:claude-haiku-5-5,anthropic:claude-sonnet-5-5,heuristic" means:
-1. Try the cheap model.
-2. If its document confidence is below ``escalate_below_confidence``, escalate to the stronger model.
-3. If every remote provider fails (outage, rate limit, auth), fall back to the offline heuristic and
-   mark the result ``degraded`` so routing sends it to review.
+1. The agent runs on the cheap model (read, check, revise: see ``docflow.extraction.agent``).
+2. If its document confidence is below ``escalate_below_confidence``, the agent runs again on the stronger model.
+3. If every model provider fails (outage, rate limit, auth), fall back to the offline rule-based extractor and
+   mark the result ``degraded`` so routing sends it to a person. Rules never auto-approve on their own when a
+   model is configured.
 A provider that keeps failing trips its circuit breaker and is skipped during the cool-down,
 so an outage costs one timeout per cool-down period instead of one per document.
 """
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from docflow.config import Settings
+from docflow.extraction.agent import DraftChecker
 from docflow.extraction.base import AllProvidersFailedError, ExtractionInput, ExtractionResult, Extractor, ProviderError
 from docflow.extraction.heuristic import HeuristicExtractor
 from docflow.extraction.llm import AnthropicExtractor, OpenAICompatibleExtractor
@@ -145,6 +147,8 @@ def build_router(settings: Settings, client_factory: Callable[[], Any] | None = 
         "temperature": settings.llm_temperature,
         "prices": prices,
         "request_evidence": settings.llm_request_evidence,
+        "max_revisions": settings.agent_max_revisions,
+        "checker": DraftChecker(settings.po_number_pattern, settings.own_vat_id_set(), settings.amount_tolerance),
     }
     for spec in settings.chain():
         kind, _, model = spec.partition(":")
@@ -159,7 +163,8 @@ def build_router(settings: Settings, client_factory: Callable[[], Any] | None = 
                                                  api_version=settings.anthropic_version, **common))
         elif kind == "openai":
             key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
-            extractors.append(OpenAICompatibleExtractor(model, key, settings.openai_base_url, client=client, **common))
+            extractors.append(OpenAICompatibleExtractor(model, key, settings.openai_base_url, client=client,
+                                                        json_mode=settings.openai_json_mode, **common))
         else:
             raise ValueError(f"Unknown extractor '{spec}' in DOCFLOW_EXTRACTOR_CHAIN")
     return ExtractorRouter(extractors, settings.escalate_below_confidence, settings.cross_check_with_heuristic,

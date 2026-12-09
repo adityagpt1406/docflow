@@ -1,5 +1,7 @@
 # Render Blueprint: the DocFlow public demo on a free web service.
 # In the Render dashboard: New > Blueprint, pick this repository, then Apply.
+# The AI agent needs a model API: add DOCFLOW_EXTRACTOR_CHAIN, DOCFLOW_OPENAI_BASE_URL and DOCFLOW_OPENAI_API_KEY
+# in the service's Environment tab (never in this file: it's public). See "Publish a free public demo" in README.md.
 services:
   - type: web
     name: docflow

@@ -67,3 +67,17 @@ def test_extraction_metrics_count_fallbacks():
     records[0].filled = 2
     filled = extraction_metrics(records)
     assert (filled["fields_filled_from_offline"], filled["documents_with_filled_fields"]) == (2, 1)
+
+
+def test_agent_metrics_count_fixes_and_breakages_against_the_answer_key():
+    from evals.metrics import agent_metrics
+
+    fixed, broken, single = rec(), rec(), rec()
+    fixed.agent_rounds, fixed.agent_kept = 2, 1
+    fixed.agent_changes = [{"field": "total", "before": None, "after": "10.00"},  # fixed
+                           {"field": "vendor_name", "before": "Northwind GmbH", "after": "NORTHWIND GMBH"}]  # no effect
+    broken.agent_rounds, broken.agent_kept = 1, 1
+    broken.agent_changes = [{"field": "invoice_number", "before": "A-1", "after": "A-7"}]
+    metrics = agent_metrics([fixed, broken, single])
+    assert metrics == {"documents_revised": 2, "revision_rate": 0.6667, "rounds": 3, "rounds_kept": 2,
+                       "fields_fixed": 1, "fields_broken": 1, "fields_changed_no_effect": 1}

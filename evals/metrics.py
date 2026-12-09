@@ -40,7 +40,10 @@ class Record:
     tokens_in: int = 0
     tokens_out: int = 0
     provider: str | None = None
-    filled: int = 0  # fields the offline extractor filled in because the primary extractor left them empty
+    filled: int = 0  # fields the offline extractor filled in (DocFlow 1.1 reports; 1.2 has no such step)
+    agent_rounds: int = 0  # revision rounds the agent ran after its first read
+    agent_kept: int = 0  # rounds whose revision was kept
+    agent_changes: list[dict[str, Any]] = field(default_factory=list)  # kept changes, normalised: field/before/after
 
     @property
     def is_invoice(self) -> bool:
@@ -263,6 +266,28 @@ def extraction_metrics(records: list[Record]) -> dict[str, Any]:
             "fallbacks": degraded, "fallback_rate": _ratio(degraded, len(invoices)),
             "fields_filled_from_offline": sum(r.filled for r in invoices),
             "documents_with_filled_fields": sum(r.filled > 0 for r in invoices)}
+
+
+def agent_metrics(records: list[Record]) -> dict[str, Any]:
+    """What the agent's check-and-revise rounds did. A change is a *fix* when the first reading was wrong and the
+    revised one is right, and a *breakage* when it was right and the revision made it wrong."""
+    invoices = [r for r in records if r.predicted_type == "invoice"]
+    revised = [r for r in invoices if r.agent_rounds]
+    fixed = broken = other = 0
+    for r in revised:
+        for change in r.agent_changes:
+            if r.expected_fields is None:
+                continue
+            expected = r.expected_fields.get(change["field"])
+            was_right = field_equal(change["field"], expected, change["before"])
+            now_right = field_equal(change["field"], expected, change["after"])
+            fixed += (not was_right) and now_right
+            broken += was_right and not now_right
+            other += was_right == now_right
+    rounds = sum(r.agent_rounds for r in invoices)
+    return {"documents_revised": len(revised), "revision_rate": _ratio(len(revised), len(invoices)),
+            "rounds": rounds, "rounds_kept": sum(r.agent_kept for r in invoices),
+            "fields_fixed": fixed, "fields_broken": broken, "fields_changed_no_effect": other}
 
 
 def field_errors(records: list[Record], limit: int = 40) -> list[dict[str, Any]]:

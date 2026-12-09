@@ -38,7 +38,8 @@ export function reasonText(reason: string, rules: Record<string, RuleMeta> = {})
     case "shadow_mode": return "Shadow mode is on: automation is only observing";
     case "no_text_extracted": return "No readable text in the file";
     case "extraction_unavailable": return "Extraction did not run";
-    case "unsupported_document_type": return detail ? `Not an invoice (looks like a ${detail.replace("_", " ")})` : "Not an invoice";
+    case "unsupported_document_type": return detail ? `Not an invoice (a ${detail.replace("_", " ")})` : "Not an invoice";
+    case "unsupported_document_type_suspected": return `The agent says invoice, but it looks like a ${detail.replace("_", " ")}`;
     case "low_confidence": return `Unsure about ${FIELD_LABELS[detail]?.toLowerCase() ?? detail}`;
     case "missing_value": return `${FIELD_LABELS[detail] ?? detail} label found, value unreadable`;
     case "completeness": return COMPLETENESS[detail] ?? humanize(detail);
@@ -80,6 +81,7 @@ const FIELD_REASONS: Record<string, string> = {
   llm_self_reported: "Model's own estimate",
   confidence_not_reported: "The model didn't say how sure it was",
   filled_from_offline_extractor: "The model left this empty; the offline extractor found it on the page",
+  model_says_not_invoice: "The agent says this isn't an invoice",
   unparseable_amount: "Couldn't be read as an amount",
   unparseable_date: "Couldn't be read as a date",
 };
@@ -93,7 +95,17 @@ export function fieldReasonText(reason: string): string {
 }
 
 export const STAGE_LABELS: Record<string, string> = {
-  text_extraction: "Read text", classification: "Classify", guardrails: "Guardrails", extraction: "Extract",
+  text_extraction: "Read text", classification: "Classify", guardrails: "Guardrails", page_images: "Render pages",
+  extraction: "AI agent",
   normalization: "Normalise", grounding: "Ground", validation: "Validate", scoring: "Score",
   completeness: "Completeness",
+};
+
+export const AGENT_PROBLEMS: Record<string, string> = {
+  missing_required: "required value missing",
+  not_on_page: "value not on the page",
+  unreadable_value: "value unreadable",
+  amounts_do_not_add_up: "amounts don't add up",
+  line_items_do_not_add_up: "line items don't add up",
+  unaccounted_value: "value on the page not captured",
 };

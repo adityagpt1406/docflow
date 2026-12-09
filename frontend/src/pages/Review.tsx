@@ -5,7 +5,7 @@ import { Confidence, Empty, Modal, SkeletonRows, Stamp, StatusTag, usePolling, u
 import { centsToString, humanize, money, ms, relTime, shortDate, sumCents, tier, toCents } from "../format";
 import { segment, type Mark } from "../highlight";
 import {
-  AMOUNT_FIELDS, DATE_FIELDS, FIELD_LABELS, FIELD_ORDER, REQUIRED, STAGE_LABELS, fieldReasonText, reasonText,
+  AGENT_PROBLEMS, AMOUNT_FIELDS, DATE_FIELDS, FIELD_LABELS, FIELD_ORDER, REQUIRED, STAGE_LABELS, fieldReasonText, reasonText,
 } from "../labels";
 import { useSession } from "../main";
 import type { AuditEvent, DocDetail } from "../types";
@@ -68,6 +68,45 @@ function Original({ doc }: { doc: DocDetail }) {
   return doc.content_type === "application/pdf" ? <iframe src={url} title={`Original file: ${doc.filename}`} /> : <img src={url} alt={`Scan of ${doc.filename}`} />;
 }
 
+type AgentStep = {
+  step: "read" | "revise"; round?: number; outcome?: "kept" | "discarded" | "failed"; document_type?: string | null;
+  changed?: string[]; problems?: { code: string; field: string | null }[]; error?: string;
+};
+
+function problemSummary(problems: AgentStep["problems"] = []): string {
+  if (!problems.length) return "every check passed";
+  const parts = problems.map((p) => {
+    const what = AGENT_PROBLEMS[p.code] ?? humanize(p.code);
+    return p.field ? `${FIELD_LABELS[p.field] ?? p.field}: ${what}` : what;
+  });
+  const unique = [...new Set(parts)];
+  return `${problems.length} problem${problems.length === 1 ? "" : "s"}: ${unique.join("; ")}`;
+}
+
+function AgentSteps({ doc }: { doc: DocDetail }) {
+  const steps = (doc.flags.agent ?? []) as AgentStep[];
+  if (!steps.length) {
+    return <p className="muted small">{doc.provider === "heuristic"
+      ? "Read by the rule-based offline extractor, not the AI agent."
+      : "No agent steps recorded for this document."}</p>;
+  }
+  return (
+    <ol className="agent-steps">
+      {steps.map((s, i) => (
+        <li key={i} className={s.outcome ?? s.step}>
+          <strong>{s.step === "read"
+            ? `Read the document${s.document_type ? `: ${s.document_type.replace("_", " ")}` : ""}`
+            : `Revision ${s.round}: ${s.outcome === "kept" ? "kept" : s.outcome === "failed" ? "failed" : "discarded, earlier reading kept"}`}</strong>
+          <span>
+            {s.step === "revise" && s.changed?.length ? `Changed ${s.changed.map((f) => FIELD_LABELS[f] ?? f).join(", ")}. ` : ""}
+            {s.outcome === "failed" ? s.error : `Checks: ${problemSummary(s.problems)}.`}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 function Trace({ doc }: { doc: DocDetail }) {
   const stages = Object.entries(doc.stage_timings);
   const total = stages.reduce((s, [, v]) => s + v, 0) || 1;
@@ -95,14 +134,21 @@ function Trace({ doc }: { doc: DocDetail }) {
         </div>
       </section>
       <section>
+        <h3>AI agent</h3>
+        <AgentSteps doc={doc} />
+      </section>
+      <section>
         <h3>Extraction</h3>
         <dl className="kv">
           <dt>Text read with</dt><dd>{doc.text_method === "ocr" ? "OCR (scanned page)" : doc.text_method ?? "—"}, {doc.page_count ?? "?"} page{doc.page_count === 1 ? "" : "s"}</dd>
-          <dt>Classified as</dt><dd>{doc.doc_type ?? "—"} ({Math.round((doc.flags.classification_confidence ?? 0) * 100)}% sure)</dd>
+          <dt>Classified as</dt><dd>{doc.doc_type ?? "—"}{doc.flags.classification?.by && doc.flags.classification.by !== "heuristic"
+            ? `, by the AI agent${doc.flags.classification.rules ? ` (keyword check: ${doc.flags.classification.rules.document_type})` : ""}`
+            : doc.flags.classification_confidence !== undefined ? ` (keyword rules, ${Math.round(doc.flags.classification_confidence * 100)}% sure)` : ""}</dd>
           <dt>Provider</dt><dd>{doc.provider ?? "—"}</dd>
           {doc.flags.filled_from_offline?.length ? (
             <><dt>Filled in</dt><dd>{(doc.flags.filled_from_offline as string[]).map((f) => FIELD_LABELS[f] ?? f).join(", ")}, by the offline extractor</dd></>
           ) : null}
+          {doc.flags.page_images_sent ? <><dt>Page images</dt><dd>{doc.flags.page_images_sent} sent to the vision model</dd></> : null}
           <dt>Tokens</dt><dd>{doc.tokens_in.toLocaleString()} in, {doc.tokens_out.toLocaleString()} out</dd>
           <dt>Cost</dt><dd>{money(doc.cost_usd, "USD")}</dd>
         </dl>

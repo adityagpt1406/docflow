@@ -27,8 +27,14 @@ RUN pip install ".[ocr]"
 COPY --from=ui --chown=app:app /ui/dist ./frontend/dist
 USER app
 
-# A public demo: synthetic invoices, no AI model, a visitor key with the reviewer role, and limits on uploads.
+# A public demo: synthetic invoices, a visitor key with the reviewer role, and limits on uploads.
 # Storage is wiped when the container restarts, and the sample invoices are loaded again.
+# The image starts with the offline fallback only. To run the AI agent, set these in your host's environment
+# settings (Render: the service's Environment tab), then redeploy:
+#   DOCFLOW_EXTRACTOR_CHAIN=openai:<model>,heuristic
+#   DOCFLOW_OPENAI_BASE_URL=<the provider's OpenAI-compatible base URL>
+#   DOCFLOW_OPENAI_API_KEY=<secret>
+#   DOCFLOW_DEMO_SEED_DOCUMENTS=12   (every restart reads the samples again, through your API quota)
 # To add an admin key, set a secret environment variable DOCFLOW_API_KEYS to
 #   <your-long-random-key>:admin:Owner,demo-visitor:reviewer:Demo visitor
 ENV DOCFLOW_ENV=demo \

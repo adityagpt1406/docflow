@@ -119,11 +119,52 @@ def candidates_for(name: str, fv: FieldValue) -> list[tuple[str, bool]]:
     return out
 
 
+IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number"})
+
+
+def locate_identifier(text: str, value: str) -> list[Span]:
+    """Find an identifier however it is punctuated: a model may return "812093746" for "81-2093746" or
+    "DE 287 364 519" for "DE287364519". Only for identifiers of 5+ characters, so short values can't match by
+    accident, and only across separators (space, hyphen, dot, slash), never other characters."""
+    compact = re.sub(r"[\s\-./]", "", value)
+    if len(compact) < 5:
+        return []
+    body = r"[\s\-./]?".join(re.escape(ch) for ch in compact)
+    return [Span(start=m.start(), end=m.end())
+            for m in re.finditer(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])", text, re.IGNORECASE)]
+
+
+def _locate_line_item(text: str, description: str, needles: list[str | None], used: list[Span]) -> Span | None:
+    spans = [span for needle in needles if needle for span in locate_all(text, needle, numeric=True)]
+    if not spans:
+        return None
+    words = [w for w in re.findall(r"\w+", description.lower()) if len(w) > 2][:4]
+    def score(span: Span) -> tuple[int, int, int]:
+        line_start = text.rfind("\n", 0, span.start) + 1
+        line_end = text.find("\n", span.end)
+        line = text[line_start:line_end if line_end >= 0 else len(text)].lower()
+        unused = all(span.start != u.start for u in used)
+        return (sum(w in line for w in words), unused, -span.start)
+    return max(spans, key=score)
+
+
 def ground_result(text: str, result: ExtractionResult) -> dict[str, bool]:
     """Attach evidence spans; return {field: grounded} for every non-null field."""
     report: dict[str, bool] = {}
     label_lines = _label_lines(text)
     used: list[Span] = [fv.evidence for fv in result.fields.values() if fv.evidence is not None]
+    # Line items first, each anchored on the row that carries its description, so an invoice field with the
+    # same amount (a one-line invoice's subtotal) is placed on its own row, whatever that row's label says.
+    for item in result.line_items:
+        if item.amount is None:
+            continue
+        if item.evidence is None:
+            item.evidence = _locate_line_item(text, item.description,
+                                              [item.raw_amount, *amount_renderings(item.amount)], used)
+        if item.evidence is None:
+            item.confidence = round(item.confidence * 0.5, 4)
+        else:
+            used.append(item.evidence)
     for name, fv in result.fields.items():
         if fv.value is None:
             continue
@@ -139,15 +180,11 @@ def ground_result(text: str, result: ExtractionResult) -> dict[str, bool]:
                     used.append(fv.evidence)
                     grounded = True
                     break
+            if not grounded and name in IDENTIFIER_FIELDS:
+                spans = locate_identifier(text, fv.value)
+                if spans:
+                    fv.evidence = _pick(text, spans, label_lines.get(name, set()), used)
+                    used.append(fv.evidence)
+                    grounded = True
         report[name] = grounded
-    for item in result.line_items:
-        if item.amount is None:
-            continue
-        for needle in [item.raw_amount, *amount_renderings(item.amount)]:
-            span = locate(text, needle, numeric=True) if needle else None
-            if span:
-                item.evidence = item.evidence or span
-                break
-        else:
-            item.confidence = round(item.confidence * 0.5, 4)
     return report

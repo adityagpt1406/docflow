@@ -45,7 +45,8 @@ describe("human-readable reasons", () => {
   it("translates routing and field reasons", () => {
     expect(reasonText("low_confidence:invoice_date")).toBe("Unsure about invoice date");
     expect(reasonText("validation:iban_mismatch", { iban_mismatch: { severity: "error", category: "business", description: "Bank details differ" } })).toBe("Bank details differ");
-    expect(reasonText("unsupported_document_type:credit_note")).toBe("Not an invoice (looks like a credit note)");
+    expect(reasonText("unsupported_document_type:credit_note")).toBe("Not an invoice (a credit note)");
+    expect(reasonText("unsupported_document_type_suspected:receipt")).toBe("The agent says invoice, but it looks like a receipt");
     expect(fieldReasonText("label:total due")).toBe("Found next to “total due”");
   });
 });
