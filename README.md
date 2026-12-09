@@ -115,7 +115,7 @@ python -m docflow check-model
 
 | Table | Columns |
 |---|---|
-| `invoices` | `document_id`, `vendor_name`, `vendor_vat_id`, `vendor_iban`, `invoice_number`, `invoice_date` (DATE), `due_date` (DATE), `po_number`, `currency`, `subtotal`, `tax_amount`, `total` (NUMERIC), `details` (per field: as printed, confidence, position on the page) |
+| `invoices` | `document_id`, `vendor_name`, `vendor_vat_id`, `vendor_bank_account`, `invoice_number`, `invoice_date` (DATE), `due_date` (DATE), `po_number`, `currency`, `subtotal`, `tax_amount`, `total` (NUMERIC), `details` (per field: as printed, confidence, position on the page) |
 | `invoice_line_items` | `invoice_id`, `position`, `description`, `quantity`, `unit_price`, `amount` |
 | `documents` | the file, its status, the model, calls, tokens, seconds, the agent's steps and remaining problems |
 
@@ -182,7 +182,23 @@ python -m evals.run --dataset data/datasets/swipe_gst --out evals/reports/swipe_
 
 An answer key may label only some fields: a field it leaves out is not scored (the Kaggle set annotates totals and dates but not tax IDs), and `"line_items": null` means the line items aren't scored. The synthetic set's own documents often don't add up (the generator ignores discounts), which also tests that the agent keeps what is printed.
 
-Testing on real documents found problems the synthetic set never showed, all fixed:
+First run on Colab (T4, qwen2.5vl:7b, up to 2 revisions), before the fixes listed under it:
+
+| Dataset | Field accuracy | Every field right | Seconds per document (p50) |
+|---|---|---|---|
+| `swipe_gst` (24) | 77.3% | 0.0% | 32 |
+| `nephrocare_real` (11) | 86.7% | 27.3% | 39 |
+| `kaggle_synthetic` (50) | 88.4% | 64.0% | 37 |
+
+What went wrong, and what changed:
+
+* **Bank accounts (0–36% right).** The field was called `vendor_iban`, and the model took the name literally: it left Indian and US account numbers ("Account #: 1146860541") empty, and where it filled the field it often put a UPI ID, a company registration number or a GSTIN. The field is now `vendor_bank_account` (an IBAN, or a domestic account number), a value that isn't shaped like an account number is a `misused_value`, and an account number printed next to an account label but not captured is reported. Old databases and answer keys are renamed automatically.
+* **GST totals (subtotal 37.5%, tax 16.7% on Swipe).** The prompt said never to calculate, but a GST invoice prints only CGST and SGST, so the model put the total in the subtotal and the discount in the tax. The tax is now defined as the sum of its parts when only parts are printed (the one sum the model may do), "Taxable Amount" is named as a subtotal label, and a line's amount is its amount before tax.
+* **Currency left empty** on invoices that print only "Rs." or "Rupees", which also made dates read month-first. Currency words now count.
+* **An item code taken as the invoice number** on one template invoice: a number found only on the item rows is now a `misused_value`.
+* **Small images** (the 595-pixel template invoices) are enlarged before they go to the model.
+
+Testing on real documents had already found problems the synthetic set never showed, all fixed before that run:
 
 * **Phone photos** carry their rotation as an EXIF tag; it is applied before OCR and before the page goes to the model.
 * **Sideways and upside-down scans** are turned upright with Tesseract's orientation detection.
@@ -226,7 +242,7 @@ docflow/
 ├── model.py       the OpenAI-compatible client: prompt, schema, structured output, retries, tolerant parsing
 ├── checks.py      the agent's checks and its feedback to the model
 ├── graph.py       the LangGraph agent: read -> check -> revise -> finish
-├── normalize.py   amounts, dates, currencies, IBANs, identifiers
+├── normalize.py   amounts, dates, currencies, bank accounts, identifiers
 ├── schema.py      the invoice fields and line items
 ├── db.py          documents, invoices, invoice_line_items
 ├── service.py     store a file, run the agent, write the tables; background processing

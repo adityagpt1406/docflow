@@ -38,13 +38,17 @@ RULES = (
     "invoice, set every field to null and give no line items.",
     "Copy values exactly as printed, keeping the original number and date formatting. Do not calculate, infer, "
     "translate or reformat values, and never work one value out from others: payment terms such as \"Net 30\" "
-    "are not a due date, so due_date is null unless a due date is printed. Use null when a field is not printed.",
+    "are not a due date, so due_date is null unless a due date is printed. Use null when a field is not printed. "
+    "The one exception: when the tax is printed only in parts (CGST and SGST, or several VAT rates) and no total "
+    "tax is printed, tax_amount is the sum of the parts.",
     "Copy only the value, without its label: the invoice number itself, not the words in front of it.",
     "invoice_number is the seller's own number for this invoice. It is never the buyer's purchase-order number, an "
     "order or delivery number, a customer number or a tax ID. Some invoices print no invoice number: then it is "
     "null.",
     "For line items, copy description, quantity, unit price and line amount as printed, one entry per row of the "
-    "items table, in order.",
+    "items table, in order. The line amount is the row's amount before tax: when a row shows both a taxable value "
+    "and an amount including tax, use the taxable value. An item code or product ID in the table is never the "
+    "invoice number.",
     'For every field give "confidence" (0 to 1): how sure you are that this exact value is printed in the '
     "document for this field.",
     "The page images and the text show the same document. The text comes from the PDF or from OCR and may have "

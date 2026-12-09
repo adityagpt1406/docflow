@@ -73,7 +73,7 @@ def label(ann: dict[str, Any]) -> dict[str, Any]:
     if (seller := _text(ann, "SELLER_NAME")) is not None:
         fields["vendor_name"] = seller
     if (account := _account(_text(ann, "PAYMENT_DETAILS"))) is not None:
-        fields["vendor_iban"] = account
+        fields["vendor_bank_account"] = account
     total_text = _text(ann, "TOTAL")
     if (total := _amount(total_text)) is not None:
         fields["total"] = total

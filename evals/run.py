@@ -63,10 +63,19 @@ def record(label: dict[str, Any], doc: Document) -> m.Record:
         error=doc.error)
 
 
+def _upgrade(label: dict[str, Any]) -> dict[str, Any]:
+    """Answer keys written before vendor_iban was renamed vendor_bank_account."""
+    fields = label.get("fields")
+    if isinstance(fields, dict) and "vendor_iban" in fields and "vendor_bank_account" not in fields:
+        fields["vendor_bank_account"] = fields.pop("vendor_iban")
+    return label
+
+
 def run(dataset: Path, limit: int | None, revisions: int | None, progress: bool,
         settings: Settings | None = None, model: Any = None,
         ids: list[str] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    labels = [json.loads(line) for line in (dataset / "labels.jsonl").read_text().splitlines() if line.strip()]
+    labels = [_upgrade(json.loads(line)) for line in (dataset / "labels.jsonl").read_text().splitlines()
+              if line.strip()]
     if ids:
         labels = [label for label in labels if label["id"] in set(ids)]
     labels = labels[:limit] if limit else labels

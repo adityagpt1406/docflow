@@ -114,7 +114,8 @@ class DocFlow:
     def _invoice_row(r: Reading) -> Invoice:
         v = r.values()
         invoice = Invoice(
-            vendor_name=v["vendor_name"], vendor_vat_id=v["vendor_vat_id"], vendor_iban=v["vendor_iban"],
+            vendor_name=v["vendor_name"], vendor_vat_id=v["vendor_vat_id"],
+            vendor_bank_account=v["vendor_bank_account"],
             invoice_number=v["invoice_number"], invoice_date=_date(v["invoice_date"]), due_date=_date(v["due_date"]),
             po_number=v["po_number"], currency=v["currency"], subtotal=_decimal(v["subtotal"]),
             tax_amount=_decimal(v["tax_amount"]), total=_decimal(v["total"]),

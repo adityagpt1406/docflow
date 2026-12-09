@@ -9,14 +9,18 @@ from pydantic import BaseModel, Field
 FIELD_DESCRIPTIONS: dict[str, str] = {
     "vendor_name": "Legal name of the seller on this document",
     "vendor_vat_id": "Seller's VAT ID or other tax ID",
-    "vendor_iban": "Seller's bank account number for payment, as printed",
+    "vendor_bank_account": ("Seller's bank account for payment: the IBAN, or the account number where IBANs aren't "
+                            "used. Never a UPI ID, a bank code (IFSC, SWIFT, sort code) or a tax or company number"),
     "invoice_number": "The seller's own reference number for this invoice",
     "invoice_date": "Date of the invoice",
     "due_date": "Payment due date, only if a date is printed (never calculate it from payment terms)",
     "po_number": "Buyer's purchase-order reference, if printed",
-    "currency": "ISO 4217 code such as EUR, USD or GBP",
-    "subtotal": "Amount before tax (for example Subtotal, Net Total, Net Amount or Total excl. VAT)",
-    "tax_amount": "Total tax amount (VAT, GST or sales tax)",
+    "currency": ("ISO 4217 code (such as EUR, USD, GBP or INR) of the currency the amounts are in, shown by a code, a "
+                 "symbol or a word anywhere on the document: ₹, Rs. or Rupees is INR"),
+    "subtotal": ("Amount before tax (for example Subtotal, Net Total, Net Amount, Taxable Amount or Total excl. "
+                 "VAT)"),
+    "tax_amount": ("Total tax amount (VAT, GST or sales tax). When the tax is printed only in parts (CGST and SGST, "
+                   "or several rates), it is the sum of the parts"),
     "total": "Total amount due, including tax",
 }
 FIELD_NAMES: tuple[str, ...] = tuple(FIELD_DESCRIPTIONS)

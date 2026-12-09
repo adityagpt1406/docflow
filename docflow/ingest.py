@@ -251,11 +251,16 @@ def _from_email(data: bytes) -> TextResult:
 
 
 def _png(image, max_side: int) -> bytes:
-    """Fewer pixels, fewer image tokens: the image is what makes a vision model slow on a laptop."""
+    """Every page at ``max_side`` on its long side. Larger pages are shrunk (fewer pixels, fewer image tokens: the
+    image is what makes a vision model slow). Small images are enlarged: the model reads a 600-pixel page's 9-pixel
+    text badly, and misses invoice numbers it can read at twice the size."""
+    from PIL import Image
+
     image = image.convert("RGB")
     scale = max_side / max(image.size)
-    if scale < 1:
-        image = image.resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))))
+    if scale < 1 or scale > 1.5:
+        resample = Image.Resampling.LANCZOS if scale > 1 else Image.Resampling.BICUBIC
+        image = image.resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))), resample)
     buf = io.BytesIO()
     image.save(buf, format="PNG", optimize=True)
     return buf.getvalue()

@@ -81,7 +81,7 @@ def test_a_document_that_does_not_add_up_keeps_the_printed_values(tmp_path):
 
 
 def test_rounds_stop_at_the_limit(tmp_path):
-    model = ScriptedModel(answer(subtotal=None, vendor_iban=None), answer(subtotal=None), answer())
+    model = ScriptedModel(answer(subtotal=None, vendor_bank_account=None), answer(subtotal=None), answer())
     doc = make_app(tmp_path, model, max_revisions=1).process_file(NET_TOTAL.encode(), "a.txt")
     assert outcomes(doc) == ["read", "kept"] and len(model.requests) == 2 and doc.status == "needs_attention"
     once = ScriptedModel(answer(subtotal=None))

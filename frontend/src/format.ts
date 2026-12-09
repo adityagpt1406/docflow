@@ -1,7 +1,7 @@
 import type { Status } from "./types";
 
 export const FIELD_LABELS: Record<string, string> = {
-  vendor_name: "Vendor", vendor_vat_id: "Vendor tax ID", vendor_iban: "Bank account (IBAN)",
+  vendor_name: "Vendor", vendor_vat_id: "Vendor tax ID", vendor_bank_account: "Bank account",
   invoice_number: "Invoice number", invoice_date: "Invoice date", due_date: "Due date", po_number: "PO number",
   currency: "Currency", subtotal: "Subtotal", tax_amount: "Tax", total: "Total",
 };

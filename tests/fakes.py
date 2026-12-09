@@ -13,7 +13,7 @@ from docflow.model import ChatModel
 ITEMS = [{"description": "Printer paper A4 (500 sheets)", "quantity": "10", "unit_price": "4.50", "amount": "45.00"},
          {"description": "Toner cartridge black", "quantity": "2", "unit_price": "60.00", "amount": "120.00"}]
 FIELDS = {"vendor_name": "Northwind Office Supplies GmbH", "vendor_vat_id": "DE287364519",
-          "vendor_iban": "DE89 3704 0044 0532 0130 00", "invoice_number": "NW-1001", "invoice_date": "2026-11-02",
+          "vendor_bank_account": "DE89 3704 0044 0532 0130 00", "invoice_number": "NW-1001", "invoice_date": "2026-11-02",
           "due_date": "2026-12-02", "po_number": "PO-4500012345", "currency": "EUR", "subtotal": "165.00",
           "tax_amount": "31.35", "total": "196.35"}
 

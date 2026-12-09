@@ -86,7 +86,7 @@ def rec(**changes) -> m.Record:
 def test_field_comparison_is_semantic():
     assert m.field_equal("vendor_name", "Contoso Cloud Services Inc.", "CONTOSO CLOUD SERVICES INC")
     assert m.field_equal("total", "10.00", "10") and not m.field_equal("total", "10.00", "10.01")
-    assert m.field_equal("vendor_iban", "DE89 3704", "de893704") and m.field_equal("due_date", None, None)
+    assert m.field_equal("vendor_bank_account", "DE89 3704", "de893704") and m.field_equal("due_date", None, None)
     assert not m.field_equal("due_date", "2026-01-01", None)
 
 
@@ -170,7 +170,7 @@ def test_partial_answer_keys_score_only_the_fields_they_label():
     # A dataset that annotates the total and the number but not the bank details: an unlabelled field is not
     # scored, rather than counted as "should be empty".
     partial = rec(expected_fields={"invoice_number": "A-1", "total": "10.00"},
-                  predicted_fields=rec().predicted_fields | {"vendor_iban": "DE89370400440532013000"})
+                  predicted_fields=rec().predicted_fields | {"vendor_bank_account": "DE89370400440532013000"})
     f = m.field_accuracy([partial])
     assert set(f["per_field"]) == {"invoice_number", "total"} and f["all_fields_right"] == 1.0
     wrong = rec(expected_fields={"invoice_number": "A-1", "total": "12.00"})
@@ -192,7 +192,8 @@ def test_phone_photos_are_turned_by_their_exif_orientation():
     img.save(buf, format="JPEG", exif=exif.tobytes())
     with Image.open(io.BytesIO(buf.getvalue())) as photo:
         assert _exif_upright(photo).size == (300, 400)
-    assert max(Image.open(io.BytesIO(page_images(buf.getvalue(), "image/jpeg")[0])).size) == 400
+    # upright (portrait), and enlarged: a small image is sent at the full page size
+    assert Image.open(io.BytesIO(page_images(buf.getvalue(), "image/jpeg")[0])).size == (960, 1280)
 
 
 def _osd_available() -> bool:
@@ -228,7 +229,7 @@ def test_kaggle_annotations_become_an_answer_key(tmp_path):
            "TAX": {"text": "TAX:VAT (3.88%):  28.18 EUR"}, "TOTAL": {"text": "TOTAL : 1,734.33 EUR"},
            "PAYMENT_DETAILS": {"text": "Bank Name  State Bank\nBank Account Number  11695435"}, "TABLE": [[{}]]}
     assert label(ann) == {"invoice_number": None, "invoice_date": "2008-03-20", "due_date": "2016-10-16",
-                          "po_number": "35", "vendor_iban": "11695435", "total": "1734.33", "subtotal": "725.30",
+                          "po_number": "35", "vendor_bank_account": "11695435", "total": "1734.33", "subtotal": "725.30",
                           "tax_amount": "28.18", "currency": "EUR"}
     several_rates = {"NUMBER": {"text": "INVOICE # INV17967327"}, "TOTAL": {"text": "TOTAL : 653.95 $"},
                      "GST(5%)": {"text": "GST(5%) : 4.63"}, "GST(12%)": {"text": "GST(12%) : 9.10"}}
@@ -268,3 +269,19 @@ def test_pdfs_pdfplumber_cannot_open_are_read_with_pdfium(monkeypatch):
     result = extract_text(pdf, "application/pdf")
     assert result.method == "pdf_text" and "196.35" in result.text and result.pages == 1
     assert len(page_images(pdf, "application/pdf", max_pages=1)) == 1
+
+
+def test_answer_keys_and_databases_from_before_the_bank_account_rename(tmp_path):
+    from sqlalchemy import create_engine, inspect, text
+
+    from docflow.db import Database
+    from evals.run import _upgrade
+
+    assert _upgrade({"fields": {"vendor_iban": "DE89"}})["fields"] == {"vendor_bank_account": "DE89"}
+    url = f"sqlite:///{tmp_path}/old.db"
+    with create_engine(url).begin() as conn:
+        conn.execute(text("CREATE TABLE invoices (id INTEGER PRIMARY KEY, vendor_iban VARCHAR(64))"))
+    db = Database(url)
+    db.create_all()
+    columns = {c["name"] for c in inspect(db.engine).get_columns("invoices")}
+    assert "vendor_bank_account" in columns and "vendor_iban" not in columns

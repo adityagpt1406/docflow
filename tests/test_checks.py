@@ -25,7 +25,7 @@ def test_a_correct_reading_has_no_problems():
     ({"total": "about two hundred"}, ("unreadable_value", "total")),
     ({"vendor_name": "Southwind Supplies"}, ("not_on_page", "vendor_name")),
     ({"subtotal": None}, ("amount_not_captured", None)),
-    ({"vendor_iban": None}, ("bank_account_not_captured", None)),
+    ({"vendor_bank_account": None}, ("bank_account_not_captured", None)),
     ({"invoice_number": "PO-4500012345"}, ("misused_value", "invoice_number")),
     ({"po_number": "DE 287364519"}, ("misused_value", "po_number")),
     ({"invoice_number": "2026-11-02"}, ("misused_value", "invoice_number")),
@@ -167,3 +167,29 @@ def test_a_missed_subtotal_shows_even_when_it_equals_the_only_item():
     one_item = [{"description": "Toner cartridge black", "quantity": "1", "unit_price": "165.00", "amount": "165.00"}]
     problems = codes(check(parse_answer(answer(items=one_item, subtotal=None)), text))
     assert ("amount_not_captured", None) in problems
+
+
+def test_a_bank_account_must_look_like_one():
+    text = invoice_text(iban=None, extra="Bank: Axis Bank A/c No: 7611465419 UPI: shop@okaxis")
+    assert check(parse_answer(answer(vendor_bank_account="A/c No: 7611465419")), text) == []
+    for wrong in ("shop@okaxis", "U74999TG2016PTC112959", "1116/HD/AP/96GW"):
+        problems = codes(check(parse_answer(answer(vendor_bank_account=wrong)), text + f"{wrong}\n"))
+        assert ("misused_value", "vendor_bank_account") in problems
+
+
+def test_a_labelled_account_number_that_was_not_captured_is_reported():
+    text = invoice_text(iban=None, extra="Bank Details: Kotak Mahindra Bank\nAccount #: 1146860541\nIFSC: KKBK0000725")
+    problems = check(parse_answer(answer(vendor_bank_account=None)), text)
+    assert codes(problems) == [("bank_account_not_captured", None)] and "1146860541" in problems[0].message
+    # the buyer's own account number is not the seller's
+    text = invoice_text(iban=None, extra="Customer account no. 55501234")
+    assert check(parse_answer(answer(vendor_bank_account=None)), text) == []
+
+
+def test_an_item_code_is_not_the_invoice_number():
+    items = [("669353 Might job order concern.", "6", "95.06", "570.36")]
+    text = invoice_text(number=None, items=items, subtotal="570.36", tax="0.00", total="570.36")
+    lines = [{"description": "Might job order concern.", "quantity": "6", "unit_price": "95.06", "amount": "570.36"}]
+    reading = parse_answer(answer(items=lines, invoice_number="669353", subtotal="570.36", tax_amount="0.00",
+                                  total="570.36"))
+    assert ("misused_value", "invoice_number") in codes(check(reading, text))

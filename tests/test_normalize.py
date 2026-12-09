@@ -65,3 +65,17 @@ def test_month_name_dates_with_two_digit_years():
     assert parse_date("24-Jul-25").value.isoformat() == "2025-07-24"
     assert parse_date("Dated 5-Aug-25").value.isoformat() == "2025-08-05"
     assert parse_date("Rate 18 % 25").value is None
+
+
+def test_bank_accounts_currency_words_and_copied_po_labels():
+    from docflow.normalize import PO_LABEL_RE, looks_like_bank_account, normalize_bank_account, normalize_currency
+
+    assert normalize_bank_account("IBAN DE89 3704 0044 0532 0130 00") == "DE89370400440532013000"
+    assert normalize_bank_account("A/c No: 5020 0083 599582") == "50200083599582"
+    assert normalize_bank_account("Account #: 1146860541") == "1146860541"
+    assert looks_like_bank_account("1146860541") and looks_like_bank_account("DE89370400440532013000")
+    assert not any(map(looks_like_bank_account, ["MUKESHPRISM@OKAXIS", "AAACF9636N", "29AADCN1504A1Z3", "12345"]))
+    assert [normalize_currency(s) for s in ("Rs. 1,200", "Rupees Five Hundred", "€", "Mrs Smith")] == [
+        "INR", "INR", "EUR", None]
+    assert [PO_LABEL_RE.sub("", s) for s in ("PO#PO2125", "P.O. No. 4500", "PO-4500012345", "PO2125")] == [
+        "PO2125", "4500", "PO-4500012345", "PO2125"]

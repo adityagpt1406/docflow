@@ -22,7 +22,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from itertools import combinations
 
-from docflow.normalize import find_ibans, normalize_reading, parse_amount, parse_date
+from docflow.normalize import find_ibans, looks_like_bank_account, normalize_reading, parse_amount, parse_date
 from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIELDS, FieldValue, Reading, Span
 
 # A revision is kept only if it lowers the total weight of the problems. A value that isn't on the page weighs
@@ -42,9 +42,10 @@ MONTHS_DE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "Augu
              "November", "Dezember"]
 SYMBOLS = {"USD": ["$", "US$"], "EUR": ["€"], "GBP": ["£"], "INR": ["₹", "Rs"], "JPY": ["¥"], "CAD": ["C$", "CA$"],
            "AUD": ["A$", "AU$"]}
-IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number"})
-# One printed value can't be two things: the invoice number is never the PO number, a date, the tax ID or the IBAN.
-DISTINCT_FIELDS = ("invoice_number", "po_number", "vendor_vat_id", "vendor_iban")
+IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number", "vendor_bank_account"})
+# One printed value can't be two things: the invoice number is never the PO number, a date, the tax ID or the bank
+# account.
+DISTINCT_FIELDS = ("invoice_number", "po_number", "vendor_vat_id", "vendor_bank_account")
 DATE_SHAPE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}[.\- ]{0,2}[A-Za-zä]{3,9}\.?[\- ]\d{2,4}"
                         r"|[A-Za-z]{3,9} \d{1,2},? \d{4}")
 
@@ -235,7 +236,7 @@ def _candidates(name: str, fv: FieldValue) -> list[tuple[str, bool]]:
         out += [(r, False) for r in date_renderings(fv.value)]
     elif name == "currency":
         out += [(fv.value, False)] + [(s, False) for s in SYMBOLS.get(fv.value, [])]
-    elif name == "vendor_iban":
+    elif name == "vendor_bank_account":
         out += [(fv.value, False), (" ".join(fv.value[i:i + 4] for i in range(0, len(fv.value), 4)), False)]
     else:
         out.append((fv.value, False))
@@ -343,9 +344,17 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
             problems.append(Problem("unreadable_value", f"{name} = {raw!r} can't be read as {kind}. Copy only the "
                                     "value as printed, without labels or other words.", name))
     problems += _misused_values(reading)
+    account = draft.field("vendor_bank_account").value
+    if account and not looks_like_bank_account(account):
+        problems.append(Problem("misused_value", f"vendor_bank_account = {reading.field('vendor_bank_account').raw!r} "
+                                "isn't a bank account number (an IBAN, or an account number made of digits). A UPI "
+                                "ID, a bank code (IFSC, SWIFT, sort code) or a tax or company number is not one. If no "
+                                "account number is printed, use null.", "vendor_bank_account"))
     has_text = bool(text.strip())
     if has_text:
-        for name, found in ground(text, draft, scanned).items():
+        grounded = ground(text, draft, scanned)
+        problems += _item_code_as_number(draft, text)
+        for name, found in grounded.items():
             if found:
                 continue
             raw = reading.field(name).raw
@@ -366,6 +375,21 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
         settled = not arithmetic and all(draft.field(n).value is not None for n in ("subtotal", "tax_amount", "total"))
         problems += _not_captured(draft, text, scanned, discounts_settled=settled)
     return problems[:MAX_PROBLEMS]
+
+
+def _item_code_as_number(draft: Reading, text: str) -> list[Problem]:
+    """An invoice number printed only on the rows of the items table is an item code or product ID."""
+    number = draft.field("invoice_number")
+    item_rows = {_row(text, li.evidence.start) for li in draft.line_items if li.evidence}
+    if not number.value or not item_rows:
+        return []
+    spans = locate_all(text, number.raw) or locate_identifier(text, number.value)
+    if spans and all(_row(text, s.start) in item_rows for s in spans):
+        return [Problem("misused_value", f"invoice_number = {number.raw!r} appears only in the items table, so it "
+                        "is an item code or product ID, not the invoice's number. Look for the number next to a "
+                        "label such as Invoice No, Invoice #, Invoice ID or Bill No; if none is printed, use null.",
+                        "invoice_number")]
+    return []
 
 
 def _compact(value: str | None) -> str:
@@ -450,12 +474,30 @@ def _not_captured(draft: Reading, text: str, scanned: bool = False, discounts_se
                                "item; if it's not part of what is billed, leave it."))
             if len(out) >= 4:
                 break
-    iban = re.sub(r"\s", "", draft.field("vendor_iban").value or "").upper()
-    for printed in find_ibans(text)[:2]:
-        if re.sub(r"\s", "", printed).upper() != iban:
+    account = re.sub(r"[\s\-]", "", draft.field("vendor_bank_account").value or "").upper()
+    for printed in (find_ibans(text) + find_account_numbers(text))[:2]:
+        compact = re.sub(r"[\s\-]", "", printed).upper()
+        # "Account No: 609001221799 19488": the label's pattern may take in a number printed after the account
+        if not account or not (compact.startswith(account) or account.startswith(compact)):
             out.append(Problem("bank_account_not_captured", f"The document prints the bank account {printed}, but "
-                               "vendor_iban doesn't contain it. If it's the seller's account for payment (not one "
-                               "named in text that asks to change payment details), record it."))
+                               "vendor_bank_account doesn't contain it. If it's the seller's account for payment (not "
+                               "one named in text that asks to change payment details), record it."))
+            break
+    return out
+
+
+ACCOUNT_NUMBER_RE = re.compile(r"\b(?:account|acct|a/c)\.?\s*(?:no\.?|number|#)?\s*[:#.\-]?\s*((?:\d[ \-]?){5,19}\d)\b",
+                               re.IGNORECASE)
+
+
+def find_account_numbers(text: str) -> list[str]:
+    """Domestic account numbers next to an account label ("Account #: 1146860541", "A/c No. 5020 0083 599582"),
+    not on a line about the customer's own account."""
+    out = []
+    for line in text.split("\n"):
+        if re.search(r"\bcustomer|\bclient|\bbuyer", line, re.IGNORECASE):
+            continue
+        out += [m.group(1).strip() for m in ACCOUNT_NUMBER_RE.finditer(line)]
     return out
 
 

@@ -75,7 +75,8 @@ def detail(doc: Document) -> dict[str, Any]:
     }
     inv = doc.invoice
     if inv is not None:
-        values = {"vendor_name": inv.vendor_name, "vendor_vat_id": inv.vendor_vat_id, "vendor_iban": inv.vendor_iban,
+        values = {"vendor_name": inv.vendor_name, "vendor_vat_id": inv.vendor_vat_id,
+                  "vendor_bank_account": inv.vendor_bank_account,
                   "invoice_number": inv.invoice_number, "po_number": inv.po_number, "currency": inv.currency,
                   "invoice_date": inv.invoice_date.isoformat() if inv.invoice_date else None,
                   "due_date": inv.due_date.isoformat() if inv.due_date else None,

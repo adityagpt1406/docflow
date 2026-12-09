@@ -515,7 +515,7 @@ def label_for(doc_id: str, filename: str, inv: Invoice | None, tags: list[str], 
         include_iban = iban is not None and inv.template != "classic_columns"
         record["fields"] = {
             "vendor_name": v["name"], "vendor_vat_id": v["vat"].replace("-", "").upper(),
-            "vendor_iban": iban if include_iban else None, "invoice_number": inv.number,
+            "vendor_bank_account": iban if include_iban else None, "invoice_number": inv.number,
             "invoice_date": inv.issued.isoformat(), "due_date": inv.due.isoformat() if include_due else None,
             "po_number": inv.po, "currency": v["currency"], "subtotal": str(inv.subtotal),
             "tax_amount": str(inv.tax) if inv.tax_rate or inv.template in ("german", "uk_letter") else None,

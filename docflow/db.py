@@ -15,6 +15,8 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import JSON, Date, DateTime, Float, ForeignKey, Integer, Numeric, String, Text, create_engine, event
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import text as sql
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 
@@ -64,7 +66,7 @@ class Invoice(Base):
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), unique=True)
     vendor_name: Mapped[str | None] = mapped_column(String(255), index=True)
     vendor_vat_id: Mapped[str | None] = mapped_column(String(64))
-    vendor_iban: Mapped[str | None] = mapped_column(String(64))
+    vendor_bank_account: Mapped[str | None] = mapped_column(String(64))
     invoice_number: Mapped[str | None] = mapped_column(String(128), index=True)
     invoice_date: Mapped[date | None] = mapped_column(Date, index=True)
     due_date: Mapped[date | None] = mapped_column(Date)
@@ -107,6 +109,14 @@ class Database:
 
     def create_all(self) -> None:
         Base.metadata.create_all(self.engine)
+        self._rename_legacy_columns()
+
+    def _rename_legacy_columns(self) -> None:
+        """Databases made before vendor_iban became vendor_bank_account (it holds any account number now)."""
+        columns = {c["name"] for c in sa_inspect(self.engine).get_columns("invoices")}
+        if "vendor_iban" in columns and "vendor_bank_account" not in columns:
+            with self.engine.begin() as conn:
+                conn.execute(sql("ALTER TABLE invoices RENAME COLUMN vendor_iban TO vendor_bank_account"))
 
     @contextmanager
     def session(self) -> Iterator[Session]:

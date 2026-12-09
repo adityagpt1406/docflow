@@ -61,7 +61,7 @@ def field_equal(name: str, expected: Any, predicted: Any) -> bool:
             return False
     if name == "vendor_name":
         return vendor_key(str(expected)) == vendor_key(str(predicted))
-    if name in ("vendor_iban", "vendor_vat_id", "invoice_number", "po_number"):
+    if name in ("vendor_bank_account", "vendor_vat_id", "invoice_number", "po_number"):
         return _compact(expected) == _compact(predicted)
     return str(expected).strip().upper() == str(predicted).strip().upper()
 

@@ -18,6 +18,9 @@ CURRENCY_SYMBOLS: dict[str, str] = {
     "US$": "USD", "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD",
     "€": "EUR", "£": "GBP", "₹": "INR", "¥": "JPY", "$": "USD",
 }
+CURRENCY_WORDS: dict[str, str] = {
+    r"\brupees?\b|\brs\b\.?": "INR", r"\beuros?\b": "EUR", r"\bdollars?\b": "USD", r"\bpounds? sterling\b": "GBP",
+}
 ISO_CURRENCIES = {
     "USD", "EUR", "GBP", "CAD", "CHF", "AUD", "INR", "JPY", "SEK", "NOK", "DKK", "PLN",
     "CZK", "NZD", "SGD", "HKD", "MXN", "BRL", "ZAR",
@@ -88,6 +91,9 @@ def normalize_currency(raw: str | None) -> str | None:
         return min(hits)[1]
     for symbol, code in CURRENCY_SYMBOLS.items():  # longest symbols first by insertion order
         if symbol in s:
+            return code
+    for word, code in CURRENCY_WORDS.items():
+        if re.search(word, s, re.IGNORECASE):
             return code
     return None
 
@@ -165,6 +171,10 @@ def parse_date(raw: str | None, dayfirst: bool | None = None) -> ParsedDate:
     return found[0] if found else ParsedDate(None)
 
 
+# A copied label: "PO#PO2125..." or "P.O. No. 4500..." (but "PO-4500..." may be the number itself)
+PO_LABEL_RE = re.compile(r"^\s*(?:p\.\s?o\.|po\s*#|purchase\s+order)\s*(?:no\.?|number|#)?\s*[:.]?\s*", re.IGNORECASE)
+
+
 def normalize_identifier(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -180,7 +190,6 @@ def compact_upper(raw: str | None) -> str | None:
 
 
 IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{1,4}){3,8}\b")
-IBAN_LABEL_RE = re.compile(r"^\s*(?:iban|i\.b\.a\.n\.?)\s*[:#.\-]?\s*", re.IGNORECASE)
 
 
 def iban_ok(value: str) -> bool:
@@ -205,12 +214,23 @@ def find_ibans(text: str) -> list[str]:
     return out
 
 
-def normalize_iban(raw: str) -> str | None:
-    """'IBAN DE89 3704 ...' becomes 'DE89370400440532013000' (models sometimes copy the label too)."""
+ACCOUNT_LABEL_RE = re.compile(r"^\s*(?:(?:bank\s+)?(?:account|acct|a/c)\.?\s*(?:no\.?|number|#)?|iban|i\.b\.a\.n\.?)"
+                              r"\s*[:#.\-]?\s*", re.IGNORECASE)
+
+
+def normalize_bank_account(raw: str) -> str | None:
+    """'IBAN DE89 3704 ...' becomes 'DE89370400440532013000' and 'A/c No: 5020 0083 599582' becomes
+    '50200083599582' (models sometimes copy the label too)."""
     found = find_ibans(raw.upper())
     if found:
         return compact_upper(found[0])
-    return compact_upper(IBAN_LABEL_RE.sub("", raw))
+    return compact_upper(ACCOUNT_LABEL_RE.sub("", raw))
+
+
+def looks_like_bank_account(value: str) -> bool:
+    """An IBAN, or a domestic account number (digits only, 6 to 20 of them). Not a UPI ID, a tax or company
+    registration number, or a reference with letters and slashes."""
+    return iban_ok(value) or bool(re.fullmatch(r"\d{6,20}", value))
 
 
 def normalize_reading(reading: Reading) -> None:
@@ -233,8 +253,10 @@ def normalize_reading(reading: Reading) -> None:
         elif name in DATE_FIELDS:
             parsed = parse_date(source, dayfirst)
             fv.value = parsed.value.isoformat() if parsed.value else None
-        elif name == "vendor_iban":
-            fv.value = normalize_iban(source)
+        elif name == "vendor_bank_account":
+            fv.value = normalize_bank_account(source)
+        elif name == "po_number":
+            fv.value = normalize_identifier(PO_LABEL_RE.sub("", source) or source)
         elif name == "vendor_vat_id":
             fv.value = compact_upper(source)
         elif name == "vendor_name":
