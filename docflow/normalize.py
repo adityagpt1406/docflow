@@ -103,7 +103,7 @@ _DATE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("iso", re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")),
     ("dmy_dot", re.compile(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})\b")),
     ("numeric", re.compile(r"\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b")),
-    ("d_mon_y", re.compile(r"\b(\d{1,2})\.?[\s-]*([A-Za-zäÄ]{3,9})\.?[\s-]*,?\s*(\d{4})\b")),
+    ("d_mon_y", re.compile(r"\b(\d{1,2})\.?[\s-]*([A-Za-zäÄ]{3,9})\.?[\s-]*,?\s*(\d{4}|\d{2})\b")),
     ("mon_d_y", re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b")),
 )
 
@@ -155,7 +155,7 @@ def _interpret(kind: str, groups: tuple[str, ...], dayfirst: bool | None) -> Par
         return ParsedDate(value, assumed_order=True)
     if kind == "d_mon_y":
         month = MONTHS.get(b.lower())
-        return ParsedDate(_mk(int(c), month, int(a))) if month else None
+        return ParsedDate(_mk(_year(c), month, int(a))) if month else None
     month = MONTHS.get(a.lower())  # mon_d_y
     return ParsedDate(_mk(int(c), month, int(b))) if month else None
 

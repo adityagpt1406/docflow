@@ -8,6 +8,10 @@ Every check uses only the document itself, never outside data:
 
 Problems go back to the model as feedback. When the document has no text layer and OCR isn't installed, the
 "printed on the page" checks can't run, and the result says so.
+
+On scans and photos the text comes from OCR, which misreads characters. There a value also counts as printed
+when it appears with a misread character or two, and a value OCR can't find at all is reported
+(``not_found_by_ocr``) without pushing the model to drop it (see ``_weight``).
 """
 
 from __future__ import annotations
@@ -16,18 +20,22 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import combinations
 
-from docflow.normalize import find_ibans, normalize_reading, parse_date
+from docflow.normalize import find_ibans, normalize_reading, parse_amount, parse_date
 from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIELDS, FieldValue, Reading, Span
 
 # A revision is kept only if it lowers the total weight of the problems. A value that isn't on the page weighs
 # more than an empty field: when an invoice really doesn't print an invoice number, the honest blank must beat
 # an invented one.
-WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "misused_value": 4,
+WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "misused_value": 4, "not_found_by_ocr": 0,
            "amounts_do_not_add_up": 2, "line_items_do_not_add_up": 1, "amount_not_captured": 1,
            "bank_account_not_captured": 1}
 MAX_PROBLEMS = 12
-MONEY_RE = re.compile(r"(?<![\w.,/-])-?\(?(?:[$€£₹¥]\s?)?\d{1,3}(?:[.,' ]\d{3})*[.,]\d{2}\)?(?![\d.,]*\d)(?!\s?%)")
+# Thousands in groups of three (1,234,567.00, 1.234.567,00), Indian lakh/crore grouping (12,34,567.00) or none.
+MONEY_RE = re.compile(r"(?<![\w.,/-])-?\(?(?:[$€£₹¥]\s?)?"
+                      r"(?:\d{1,3}(?:(?:,\d{2})+,\d{3}|(?:[.,' ]\d{3})*)|\d{4,9})[.,]\d{2}"
+                      r"\)?(?![\d.,]*\d)(?!\s?%)(?!\s?\([+-]?\d+(?:\.\d+)?\s?%\))")  # not a rate, nor "616.07 (-20%)"
 MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
              "November", "December"]
 MONTHS_DE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
@@ -37,7 +45,7 @@ SYMBOLS = {"USD": ["$", "US$"], "EUR": ["€"], "GBP": ["£"], "INR": ["₹", "R
 IDENTIFIER_FIELDS = frozenset({"vendor_vat_id", "invoice_number", "po_number"})
 # One printed value can't be two things: the invoice number is never the PO number, a date, the tax ID or the IBAN.
 DISTINCT_FIELDS = ("invoice_number", "po_number", "vendor_vat_id", "vendor_iban")
-DATE_SHAPE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}\.? ?[A-Za-zä]{3,9}\.? \d{4}"
+DATE_SHAPE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}|\d{1,2}[.\- ]{0,2}[A-Za-zä]{3,9}\.?[\- ]\d{2,4}"
                         r"|[A-Za-z]{3,9} \d{1,2},? \d{4}")
 
 
@@ -57,8 +65,19 @@ ARITHMETIC = frozenset({"amounts_do_not_add_up", "line_items_do_not_add_up"})
 def weight(problems: list[Problem]) -> tuple[int, int]:
     """Problems with the reading first, arithmetic second. A document that itself doesn't add up only shows it
     once every amount is read, so capturing a missed amount must not count as making the reading worse."""
-    return (sum(WEIGHTS.get(p.code, 1) for p in problems if p.code not in ARITHMETIC),
-            sum(WEIGHTS.get(p.code, 1) for p in problems if p.code in ARITHMETIC))
+    return (sum(_weight(p) for p in problems if p.code not in ARITHMETIC),
+            sum(_weight(p) for p in problems if p.code in ARITHMETIC))
+
+
+def _weight(p: Problem) -> int:
+    """On a scan the text comes from OCR, which misreads characters, so a value it can't find (even approximately)
+    may still be printed: the model and OCR disagree, and neither is known to be right. For a required field that
+    weighs the same as leaving it empty, so neither an invented value nor a blank can replace the first answer
+    unless OCR confirms it. For other fields it weighs nothing: a value the model can see is never dropped to
+    please OCR, and a missed amount can be added even when OCR can't confirm it."""
+    if p.code == "not_found_by_ocr":
+        return WEIGHTS["missing_required"] if p.field in REQUIRED_FIELDS else 0
+    return WEIGHTS.get(p.code, 1)
 
 
 # -- finding values on the page --------------------------------------------------------------------------------
@@ -80,26 +99,130 @@ def locate_identifier(text: str, value: str) -> list[Span]:
             for m in re.finditer(rf"(?<![A-Za-z0-9]){body}(?![A-Za-z0-9])", text, re.IGNORECASE)]
 
 
+# Characters OCR confuses; both sides are mapped before comparing.
+OCR_CONFUSABLE = str.maketrans({"O": "0", "Q": "0", "I": "1", "L": "1", "|": "1", "!": "1", "S": "5", "B": "8",
+                                "Z": "2"})
+
+
+def _ocr_key(s: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", s.upper().translate(OCR_CONFUSABLE))
+
+
+def _distance(a: str, b: str, limit: int) -> int:
+    """Levenshtein distance, giving up (limit + 1) once it must exceed ``limit``."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        if min(cur) > limit:
+            return limit + 1
+        prev = cur
+    return prev[-1]
+
+
+def locate_approx(text: str, value: str, max_edits: int) -> list[Span]:
+    """Where an OCR'd text shows ``value`` with at most ``max_edits`` misread characters (spaces, punctuation and
+    the usual O/0, l/1, S/5 confusions are ignored). Looks at runs of up to three words."""
+    key = _ocr_key(value)
+    if len(key) < 5:
+        return []
+    words = [(m.start(), m.end(), _ocr_key(m.group())) for m in re.finditer(r"\S+", text)]
+    out = []
+    for i in range(len(words)):
+        joined = ""
+        for j in range(i, min(i + 3, len(words))):
+            joined += words[j][2]
+            if len(joined) > len(key) + max_edits:
+                break
+            if joined and _distance(key, joined, max_edits) <= max_edits:
+                out.append(Span(start=words[i][0], end=words[j][1]))
+                break
+    return out
+
+
+def _approx_candidates(name: str, fv: FieldValue) -> list[tuple[str, int]]:
+    """What to look for approximately, and how many misread characters to allow."""
+    if fv.value is None or name in DATE_FIELDS or name == "currency":
+        return []
+    if name in AMOUNT_FIELDS:  # digits only: one misread digit, and only for amounts of five digits or more
+        digits = f"{abs(Decimal(fv.value)):.2f}".replace(".", "")
+        return [(digits, 1), (digits[:-2], 1)] if digits.endswith("00") else [(digits, 1)]
+    allowed = 1 if len(_ocr_key(fv.value)) < 10 else 2
+    return [(fv.value, allowed)]
+
+
+SUMMARY_LINE_RE = re.compile(r"\b(?:sub[\s_-]?total|total|net|taxable|gross|amount\s+due|balance)", re.IGNORECASE)
+DISCOUNT_RE = re.compile(r"\b(?:discount|rabatt|remise|descuento|you saved)\b", re.IGNORECASE)
+ROUND_OFF_RE = re.compile(r"\bround(?:ed|ing)?[\s-]*off\b|\brounding\b", re.IGNORECASE)
+def _misread(printed: Decimal, value: Decimal) -> bool:
+    """OCR shows ``value`` as ``printed`` with one digit misread (amounts of five digits or more)."""
+    a, b = f"{abs(printed):.2f}".replace(".", ""), f"{abs(value):.2f}".replace(".", "")
+    return a == b or (len(b) >= 5 and _distance(a, b, 1) <= 1)
+
+
+TAX_LINE_RE = re.compile(r"\b(?:c\s?gst|s\s?gst|i\s?gst|ut\s?gst|gst|vat|tax|mwst|tva|iva)\b", re.IGNORECASE)
+
+
+def _tax_parts(text: str, value: str) -> list[Span]:
+    """A tax printed in parts (CGST + SGST in India, or several VAT rates): the amounts on tax lines that add up
+    to the value (all of them, or two to four). Returns the spans of the parts, or nothing."""
+    target = Decimal(value)
+    parts: list[tuple[Decimal, Span]] = []
+    pos = 0
+    for line in text.split("\n"):
+        if TAX_LINE_RE.search(line):
+            for m in MONEY_RE.finditer(line):
+                amount = parse_amount(m.group())
+                if amount is not None and 0 < amount < target:
+                    parts.append((amount, Span(start=pos + m.start(), end=pos + m.end())))
+        pos += len(line) + 1
+    parts = parts[:12]
+    if len(parts) > 1 and sum((a for a, _ in parts), Decimal(0)) == target:
+        return [span for _, span in parts]
+    for size in (2, 3, 4):
+        for combo in combinations(parts, size):
+            if sum((a for a, _ in combo), Decimal(0)) == target:
+                return [span for _, span in combo]
+    return []
+
+
+def _indian_grouping(digits: str) -> str:
+    """1,45,970 rather than 145,970: the last three digits, then pairs (lakh, crore)."""
+    head, tail = digits[:-3], digits[-3:]
+    pairs = []
+    while len(head) > 2:
+        pairs.insert(0, head[-2:])
+        head = head[:-2]
+    return ",".join(([head] if head else []) + pairs + [tail])
+
+
 def amount_renderings(value: str) -> list[str]:
     amount = abs(Decimal(value))
     plain = f"{amount:.2f}"
     int_part, frac = plain.split(".")
     grouped = f"{int(int_part):,}"
+    indian = _indian_grouping(int_part)
     variants = [f"{grouped}.{frac}", f"{grouped.replace(',', '.')},{frac}", plain, plain.replace(".", ","),
-                f"{grouped.replace(',', chr(39))}.{frac}", f"{grouped.replace(',', ' ')},{frac}"]
+                f"{grouped.replace(',', chr(39))}.{frac}", f"{grouped.replace(',', ' ')},{frac}", f"{indian}.{frac}"]
     if frac == "00":
-        variants += [grouped, int_part]
+        variants += [grouped, int_part, indian]
     return list(dict.fromkeys(variants))
 
 
 def date_renderings(iso: str) -> list[str]:
     d = date.fromisoformat(iso)
     en, de = MONTHS_EN[d.month - 1], MONTHS_DE[d.month - 1]
+    yy = f"{d.year % 100:02d}"
     return [d.isoformat(), f"{d.day:02d}.{d.month:02d}.{d.year}", f"{d.day}.{d.month}.{d.year}",
             f"{d.month:02d}/{d.day:02d}/{d.year}", f"{d.day:02d}/{d.month:02d}/{d.year}", f"{d.month}/{d.day}/{d.year}",
             f"{d.day}/{d.month}/{d.year}", f"{d.day:02d}-{d.month:02d}-{d.year}", f"{d.day} {en} {d.year}",
             f"{en} {d.day}, {d.year}", f"{en[:3]} {d.day}, {d.year}", f"{d.day} {en[:3]} {d.year}",
-            f"{d.day:02d}-{en[:3]}-{d.year}", f"{d.day}. {de} {d.year}"]
+            f"{d.day:02d}-{en[:3]}-{d.year}", f"{d.day}. {de} {d.year}", f"{d.day}-{en[:3]}-{d.year}",
+            f"{d.day}-{en[:3]}-{yy}", f"{d.day:02d}-{en[:3]}-{yy}", f"{d.day:02d}/{d.month:02d}/{yy}",
+            f"{d.day:02d}.{d.month:02d}.{yy}", f"{d.day:02d}-{d.month:02d}-{yy}"]
 
 
 def _candidates(name: str, fv: FieldValue) -> list[tuple[str, bool]]:
@@ -141,11 +264,13 @@ def _pick(text: str, spans: list[Span], used: list[Span]) -> Span:
     return next((s for s in spans if all(s.start != u.start for u in used)), spans[0])
 
 
-def ground(text: str, reading: Reading) -> dict[str, bool]:
+def ground(text: str, reading: Reading, scanned: bool = False) -> dict[str, bool]:
     """Find each value of a *normalised* reading on the page and record where (evidence spans).
 
     Line items first, each on the row that carries its description, so a header amount equal to a line amount
-    (a one-line invoice's subtotal) lands on its own row. Returns field -> found."""
+    (a one-line invoice's subtotal) lands on its own row. A tax may be printed in parts (CGST + SGST). On a scan
+    (``scanned``: the text is OCR output) a value also counts when it's there with a misread character or two.
+    Returns field -> found."""
     used: list[Span] = []
     for item in reading.line_items:
         if item.amount is None:
@@ -168,6 +293,11 @@ def ground(text: str, reading: Reading) -> dict[str, bool]:
                 break
         if not spans and name in IDENTIFIER_FIELDS:
             spans = locate_identifier(text, fv.value)
+        if not spans and name == "tax_amount":
+            spans = _tax_parts(text, fv.value)[:1]
+        if not spans and scanned:
+            spans = next((hits for needle, edits in _approx_candidates(name, fv)
+                          if (hits := locate_approx(text, needle, edits))), [])
         # Amounts avoid rows other amounts sit on; a currency code or a date on that row doesn't count.
         others = amount_spans if name in AMOUNT_FIELDS else used
         fv.evidence = _pick(text, spans, others) if spans else None
@@ -191,8 +321,10 @@ def _amount(value: str | None) -> Decimal | None:
         return None
 
 
-def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> list[Problem]:
-    """Problems with a reading, worst first. Works on a copy: the reading itself is not changed."""
+def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), scanned: bool = False) -> list[Problem]:
+    """Problems with a reading, worst first. Works on a copy: the reading itself is not changed.
+
+    ``scanned``: the text is OCR output, so a value missing from it is only a hint that the reading may be wrong."""
     if reading.document_type not in (None, "invoice"):
         return []
     draft = reading.model_copy(deep=True)
@@ -213,14 +345,26 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02")) -> 
     problems += _misused_values(reading)
     has_text = bool(text.strip())
     if has_text:
-        for name, found in ground(text, draft).items():
-            if not found:
-                problems.append(Problem("not_on_page", f"{name} = {reading.field(name).raw!r} isn't printed in the "
-                                        "document. Copy the value exactly as printed. If this field isn't printed "
-                                        "at all, use null: never calculate or guess a value.", name))
-    problems += _arithmetic(draft, tolerance)
+        for name, found in ground(text, draft, scanned).items():
+            if found:
+                continue
+            raw = reading.field(name).raw
+            if scanned:
+                problems.append(Problem("not_found_by_ocr", f"{name} = {raw!r} wasn't found in the text recognised "
+                                        "from this scan. Look at the page image again: if it is printed as you "
+                                        "read it, keep it; if this field isn't printed, use null.", name))
+            else:
+                problems.append(Problem("not_on_page", f"{name} = {raw!r} isn't printed in the document. Copy the "
+                                        "value exactly as printed. If this field isn't printed at all, use null: "
+                                        "never calculate or guess a value.", name))
+    # A printed round-off line ("Round Off -0.36") explains a total that differs by less than one unit.
+    arithmetic = _arithmetic(draft, max(tolerance, Decimal("0.99")) if ROUND_OFF_RE.search(text) else tolerance)
+    problems += arithmetic
     if has_text:
-        problems += _not_captured(draft, text)
+        # Subtotal + tax = total with every amount read: a discount line is then already accounted for (inside
+        # the item prices); otherwise it may be the missing piece.
+        settled = not arithmetic and all(draft.field(n).value is not None for n in ("subtotal", "tax_amount", "total"))
+        problems += _not_captured(draft, text, scanned, discounts_settled=settled)
     return problems[:MAX_PROBLEMS]
 
 
@@ -272,15 +416,34 @@ def _arithmetic(draft: Reading, tolerance: Decimal) -> list[Problem]:
     return out
 
 
-def _not_captured(draft: Reading, text: str) -> list[Problem]:
+def _not_captured(draft: Reading, text: str, scanned: bool = False, discounts_settled: bool = False) -> list[Problem]:
     covered = [fv.evidence for n, fv in draft.fields.items() if n in AMOUNT_FIELDS and fv.evidence]
     covered += [li.evidence for li in draft.line_items if li.evidence]
+    # Invoices repeat amounts (a tax summary table, "Gross Amt" next to the subtotal), so a line showing an amount
+    # that is already captured is covered wherever it is. A total or tax line is covered only when every amount on
+    # it is a captured subtotal, tax (or part of it) or total: a one-item invoice's subtotal equals the item, a tax
+    # summary row repeats the tax next to the subtotal, and a missed subtotal must still show.
+    header = {a for a in (_amount(draft.field(n).value) for n in AMOUNT_FIELDS) if a is not None}
+    if (tax := draft.field("tax_amount").value) is not None:  # the CGST and SGST of a tax recorded as one figure
+        header |= {parse_amount(text[s.start:s.end]) for s in _tax_parts(text, tax)}
+    items = {a for li in draft.line_items for a in (_amount(li.amount), _amount(li.unit_price)) if a is not None}
     out: list[Problem] = []
     pos = 0
     for line in text.split("\n"):
         start, end = pos, pos + len(line)
         pos = end + 1
-        if MONEY_RE.search(line) and not any(start <= s.start <= end for s in covered):
+        summary = bool(SUMMARY_LINE_RE.search(line) or TAX_LINE_RE.search(line))
+        if scanned and not summary:  # in OCR text, only total and tax lines: elsewhere it's mostly misread noise
+            continue
+        amounts = {abs(a) for a in (parse_amount(m.group()) for m in MONEY_RE.finditer(line)) if a}  # zeros don't count
+        captured = header if summary else header | items
+        if scanned:  # OCR may have misread a digit of a captured amount
+            amounts = {a for a in amounts if not any(_misread(a, c) for c in captured)}
+            if not amounts:
+                continue
+        if (amounts and not ROUND_OFF_RE.search(line) and not (discounts_settled and DISCOUNT_RE.search(line))
+                and not (amounts <= captured if summary else (captured & amounts
+                                                              or any(start <= s.start <= end for s in covered)))):
             out.append(Problem("amount_not_captured", f"This line has an amount that no field or line item "
                                f"contains: {_excerpt(line)} If it's the subtotal, tax, total or an item row, record "
                                "it. If it's something else (a discount, shipping, a deposit), record it as a line "

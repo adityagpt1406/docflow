@@ -32,6 +32,7 @@ from docflow.schema import Reading, Usage
 
 class AgentState(TypedDict, total=False):
     text: str
+    scanned: bool  # the text is OCR output (a scan or photo), so the checks treat it as approximate
     images: list[bytes]
     # the latest answer
     reading: Reading
@@ -63,7 +64,7 @@ def build_agent(model: ChatModel, settings: Settings):
 
     def check_node(state: AgentState) -> AgentState:
         reading, steps = state["reading"], list(state["steps"])
-        problems = check(reading, state["text"], tolerance)
+        problems = check(reading, state["text"], tolerance, state.get("scanned", False))
         if state["round"] == 0:
             steps.append({"step": "read", "document_type": reading.document_type,
                           "fields": {n: fv.raw for n, fv in reading.fields.items()},
@@ -79,7 +80,9 @@ def build_agent(model: ChatModel, settings: Settings):
                 "steps": steps}
 
     def next_step(state: AgentState) -> str:
-        if state["problems"] and state["improved"] and state["round"] < settings.max_revisions:
+        # problems that weigh nothing (OCR couldn't confirm an optional value) aren't worth another round
+        if (weight(state["problems"]) > (0, 0) and state["improved"]
+                and state["round"] < settings.max_revisions):
             return "revise"
         return "finish"
 
@@ -99,7 +102,7 @@ def build_agent(model: ChatModel, settings: Settings):
         best = state["best"].model_copy(deep=True)
         normalize_reading(best)
         if state["text"].strip():
-            ground(state["text"], best)
+            ground(state["text"], best, state.get("scanned", False))
         else:
             best.warnings.append("no_text_layer: values were read from the page images and couldn't be checked")
         if best.document_type not in (None, "invoice"):
@@ -133,6 +136,6 @@ def _changes(before: Reading, after: Reading) -> list[dict[str, str | None]]:
     return out
 
 
-def run_agent(agent, text: str, images: list[bytes]) -> AgentState:
-    return agent.invoke({"text": text, "images": images, "started": time.monotonic()},
+def run_agent(agent, text: str, images: list[bytes], scanned: bool = False) -> AgentState:
+    return agent.invoke({"text": text, "images": images, "scanned": scanned, "started": time.monotonic()},
                         {"recursion_limit": 50})

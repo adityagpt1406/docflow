@@ -107,6 +107,7 @@ def markdown(r: dict[str, Any]) -> str:
     lines = [f"# DocFlow eval: {meta['model']}", "",
              f"{meta['documents']} documents, up to {meta['max_revisions']} revisions, page images "
              f"{'on' if meta['page_images'] else 'off'}, {meta['generated_at']}.", "",
+             "Statuses: " + ", ".join(f"{k} {v}" for k, v in r.get("statuses", {}).items()) + ".", "",
              "| Metric | Result |", "|---|---|",
              f"| Field accuracy (macro, {f['documents']} invoices) | {pct(f['macro'])} |",
              f"| Invoices with every field right | {pct(f['all_fields_right'])} |",

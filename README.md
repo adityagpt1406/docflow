@@ -4,6 +4,8 @@ DocFlow reads invoices with an AI agent and writes them into database tables. Se
 
 The agent is a [LangGraph](https://langchain-ai.github.io/langgraph/) graph around an open-source vision model ([Qwen2.5-VL](https://ollama.com/library/qwen2.5vl), run locally with [Ollama](https://ollama.com)). The model reads the page images and the text; the agent checks that reading against the document and sends the model back to fix what doesn't hold up, until every check passes or the rounds run out.
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/adityagpt1406/docflow/blob/main/notebooks/colab.ipynb) Run the agent and the evals on a free Colab GPU: see [Run it on Google Colab](#run-it-on-google-colab).
+
 **Live demo: https://docflow-mtl6.onrender.com** (it needs a hosted model configured to read invoices: see [Public demo on Render](#public-demo-on-render)).
 
 ![The DocFlow web UI: a list of read invoices on the left; on the right the selected invoice's page, its fields and line items, and the agent's steps](docs/app.png)
@@ -68,6 +70,12 @@ make serve                         # http://localhost:8000
 Open http://localhost:8000, drop in an invoice or click **Try a sample invoice**. A 7B vision model on a laptop takes tens of seconds per document, more when the agent revises; `make eval LIMIT=10` measures it on your machine.
 
 Any OpenAI-compatible server works in place of Ollama: LM Studio, an MLX server, vLLM on a GPU box, or a hosted API. Set `DOCFLOW_MODEL`, `DOCFLOW_MODEL_BASE_URL` and, for hosted APIs, `DOCFLOW_MODEL_API_KEY`. For a text-only model, set `DOCFLOW_SEND_PAGE_IMAGES=false`.
+
+## Run it on Google Colab
+
+[`notebooks/colab.ipynb`](notebooks/colab.ipynb) runs everything on a free Colab T4 GPU, no Mac needed: open it with the badge above, choose *Runtime → Change runtime type → T4 GPU*, then *Runtime → Run all*. It installs Tesseract and Ollama, downloads Qwen2.5-VL 7B, clones this repository, runs the tests and `check-model`, then the accuracy evals, and saves the reports (as a download and in `MyDrive/docflow/`). Optional cells read your own uploaded invoices and open the web UI through Colab's port proxy.
+
+The real-invoice datasets are kept out of git; to evaluate on them, zip the folders under `data/datasets/` into `docflow-datasets.zip` and put it in `MyDrive/docflow/` (or upload it when the notebook asks). Colab starts from a clean machine each session, so setup (about 5 minutes) runs every time.
 
 ## Using it
 
@@ -156,6 +164,31 @@ Speed: the Mac was swapping (llama-server used 10 GB of the 16 GB, with 4.4 GB s
 Before that run, the harness itself was checked with a stand-in server that answers from the answer key (so its accuracy numbers mean nothing): every invoice marked `extracted` had every field right, the revision loop recovered 49 deliberately dropped subtotals without breaking a field, and each flagged invoice had a real problem in the document.
 
 The dataset is synthetic and small. Before relying on the numbers, add your own labelled invoices in the same format (`labels.jsonl` plus the files) and measure on those.
+
+### Real and outside data
+
+Three more datasets, kept out of git under `data/datasets/` (their licences are unclear and they name real businesses):
+
+| Dataset | Documents | What it tests |
+|---|---|---|
+| `swipe_gst` | 24 real Indian GST invoices (Kaggle), born-digital PDFs | CGST/SGST tax split, round-off lines, rupee amounts |
+| `nephrocare_real` | 11 real supplier invoices to one hospital group: PDFs, scanned PDFs, phone photos | Scans (one stored sideways, one whose text layer is OCR output), photos with an EXIF rotation tag, a handwritten total, lakh grouping (1,45,970.00) |
+| `kaggle_synthetic` | 50 synthetic invoice images (Kaggle "invoices_dataset_final", one per template) | 50 layouts never seen while writing the prompt; low-resolution images read by OCR |
+
+```bash
+python -m evals.prepare_kaggle_invoices ~/Downloads/invoices_dataset_final data/datasets/kaggle_synthetic
+python -m evals.run --dataset data/datasets/swipe_gst --out evals/reports/swipe_gst --progress
+```
+
+An answer key may label only some fields: a field it leaves out is not scored (the Kaggle set annotates totals and dates but not tax IDs), and `"line_items": null` means the line items aren't scored. The synthetic set's own documents often don't add up (the generator ignores discounts), which also tests that the agent keeps what is printed.
+
+Testing on real documents found problems the synthetic set never showed, all fixed:
+
+* **Phone photos** carry their rotation as an EXIF tag; it is applied before OCR and before the page goes to the model.
+* **Sideways and upside-down scans** are turned upright with Tesseract's orientation detection.
+* **Some scanner PDFs** have a page tree pdfplumber can't follow (it sees no pages); those are opened with pdfium.
+* **OCR text misreads characters**, so "is this value printed?" can't be an exact match on a scan. On scans and photos (and PDFs that are one big picture with an OCR text layer) a value also counts when it's there with a misread character or two. A value OCR can't find at all is reported as `not_found_by_ocr`, and the document is flagged, but the model and OCR disagree and neither is known to be right: for a required field it weighs the same as an empty one (so neither an invented value nor a blank can replace the first answer), and for other fields it weighs nothing (so the model is never pushed to drop a value it can see). Rounds aren't spent on problems that weigh nothing.
+* **Indian invoices** print the tax as CGST + SGST (or several rates) with no single figure, group digits in lakhs (1,45,970.00), round the total (Round Off -0.36), print amounts without thousands separators (17400.00) and repeat amounts in a tax summary table. The tax counts as printed when its parts are, a printed round-off allows a difference under one rupee, an amount already captured (or zero) isn't reported as missed, and a discount line isn't reported once subtotal + tax = total.
 
 ## Configuration
 

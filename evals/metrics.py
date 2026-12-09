@@ -26,7 +26,7 @@ class Record:
     status: str
     expected_fields: dict[str, Any] | None
     predicted_fields: dict[str, Any]
-    expected_items: list[dict[str, Any]] = field(default_factory=list)
+    expected_items: list[dict[str, Any]] | None = field(default_factory=list)  # None: line items not labelled
     predicted_items: list[dict[str, Any]] = field(default_factory=list)
     seconds: float = 0.0
     model_calls: int = 0
@@ -70,17 +70,27 @@ def _ratio(a: int | float, b: int | float) -> float:
     return round(a / b, 4) if b else 0.0
 
 
+def labelled_fields(r: Record) -> list[str]:
+    """The fields this document's answer key covers. A key may label only some fields (a dataset that annotates
+    totals but not bank details); the others are not scored, rather than counted as "should be empty"."""
+    return [n for n in FIELD_NAMES if r.expected_fields is not None and n in r.expected_fields]
+
+
 def all_fields_right(r: Record) -> bool:
     return r.expected_fields is not None and all(
-        field_equal(n, r.expected_fields.get(n), r.predicted_fields.get(n)) for n in FIELD_NAMES)
+        field_equal(n, r.expected_fields.get(n), r.predicted_fields.get(n)) for n in labelled_fields(r))
 
 
 def field_accuracy(records: list[Record]) -> dict[str, Any]:
     invoices = [r for r in records if r.is_invoice and r.expected_fields is not None and r.status != "failed"]
-    per_field = {n: _ratio(sum(field_equal(n, r.expected_fields.get(n), r.predicted_fields.get(n))
-                               for r in invoices), len(invoices)) for n in FIELD_NAMES}
+    per_field: dict[str, float] = {}
+    for n in FIELD_NAMES:
+        scored = [r for r in invoices if n in labelled_fields(r)]
+        if scored:
+            per_field[n] = _ratio(sum(field_equal(n, r.expected_fields.get(n), r.predicted_fields.get(n))
+                                      for r in scored), len(scored))
     return {"documents": len(invoices), "per_field": per_field,
-            "macro": round(sum(per_field.values()) / len(per_field), 4) if invoices else 0.0,
+            "macro": round(sum(per_field.values()) / len(per_field), 4) if per_field else 0.0,
             "all_fields_right": _ratio(sum(all_fields_right(r) for r in invoices), len(invoices))}
 
 
@@ -88,7 +98,7 @@ def line_item_metrics(records: list[Record]) -> dict[str, Any]:
     """An item counts when a predicted row has a similar description (>= 0.8) and the same amount."""
     tp = n_pred = n_exp = 0
     for r in records:
-        if not r.is_invoice or r.status == "failed":
+        if not r.is_invoice or r.status == "failed" or r.expected_items is None:
             continue
         n_pred += len(r.predicted_items)
         n_exp += len(r.expected_items)
@@ -125,7 +135,7 @@ def agent_metrics(records: list[Record]) -> dict[str, Any]:
     for r in invoices:
         if not r.revisions_kept:
             continue
-        for n in FIELD_NAMES:
+        for n in labelled_fields(r):
             was = field_equal(n, r.expected_fields.get(n), r.first_fields.get(n))
             now = field_equal(n, r.expected_fields.get(n), r.predicted_fields.get(n))
             fixed += (not was) and now
@@ -148,7 +158,7 @@ def agent_metrics(records: list[Record]) -> dict[str, Any]:
 def breakdown(records: list[Record], key: str) -> dict[str, dict[str, Any]]:
     groups: dict[str, list[Record]] = defaultdict(list)
     for r in records:
-        if r.is_invoice:
+        if r.is_invoice and r.expected_fields is not None:  # documents without an answer key can't be scored
             groups[getattr(r, key)].append(r)
     return {k: {"documents": len(v), **{m: field_accuracy(v)[m] for m in ("macro", "all_fields_right")}}
             for k, v in sorted(groups.items())}
@@ -164,8 +174,15 @@ def performance(records: list[Record]) -> dict[str, Any]:
             "failed": [f"{r.id}: {r.error}" for r in records if r.status == "failed"]}
 
 
+def statuses(records: list[Record]) -> dict[str, int]:
+    out: dict[str, int] = defaultdict(int)
+    for r in records:
+        out[r.status] += 1
+    return dict(sorted(out.items()))
+
+
 def report(records: list[Record]) -> dict[str, Any]:
-    return {"fields": field_accuracy(records), "line_items": line_item_metrics(records),
+    return {"statuses": statuses(records), "fields": field_accuracy(records), "line_items": line_item_metrics(records),
             "classification": classification(records), "agent": agent_metrics(records),
             "by_template": breakdown(records, "template"), "by_format": breakdown(records, "format"),
             "performance": performance(records)}

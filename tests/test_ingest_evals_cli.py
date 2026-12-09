@@ -146,3 +146,125 @@ def test_cli_processes_files_and_folders(tmp_path, monkeypatch, capsys):
     assert cli.main(["check-model"]) == 0
     assert "invoice NW-1001, total 196.35 EUR" in capsys.readouterr().out
     cli.get_settings.cache_clear()
+
+
+def test_small_scans_are_enlarged_before_ocr():
+    from docflow.ingest import _enlarge_for_ocr
+
+    small = Image.new("RGB", (762, 1000), "white")
+    assert max(_enlarge_for_ocr(small).size) == 2800  # an old ~90 dpi fax page
+    big = Image.new("RGB", (2480, 3508), "white")
+    assert _enlarge_for_ocr(big) is big  # a 300 dpi A4 page is left alone
+
+
+def test_documents_without_an_answer_key_count_for_classification_and_status_only():
+    unlabelled = rec(id="scan", template="rvl", expected_fields=None, status="needs_attention")
+    labelled = rec()
+    report = m.report([unlabelled, labelled])
+    assert report["fields"]["documents"] == 1 and "rvl" not in report["by_template"]
+    assert report["statuses"] == {"extracted": 1, "needs_attention": 1}
+    assert report["classification"]["accuracy"] == 1.0
+
+
+def test_partial_answer_keys_score_only_the_fields_they_label():
+    # A dataset that annotates the total and the number but not the bank details: an unlabelled field is not
+    # scored, rather than counted as "should be empty".
+    partial = rec(expected_fields={"invoice_number": "A-1", "total": "10.00"},
+                  predicted_fields=rec().predicted_fields | {"vendor_iban": "DE89370400440532013000"})
+    f = m.field_accuracy([partial])
+    assert set(f["per_field"]) == {"invoice_number", "total"} and f["all_fields_right"] == 1.0
+    wrong = rec(expected_fields={"invoice_number": "A-1", "total": "12.00"})
+    assert m.field_accuracy([partial, wrong])["per_field"] == {"invoice_number": 1.0, "total": 0.5}
+
+
+def test_unlabelled_line_items_are_not_scored():
+    r = rec(expected_items=None, predicted_items=[{"description": "Paper", "amount": "45.00"}])
+    assert m.line_item_metrics([r])["predicted"] == 0
+
+
+def test_phone_photos_are_turned_by_their_exif_orientation():
+    from docflow.ingest import _exif_upright
+
+    img = Image.new("RGB", (400, 300), "white")
+    exif = img.getexif()
+    exif[0x0112] = 8  # stored sideways: turn 90 degrees to view
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    with Image.open(io.BytesIO(buf.getvalue())) as photo:
+        assert _exif_upright(photo).size == (300, 400)
+    assert max(Image.open(io.BytesIO(page_images(buf.getvalue(), "image/jpeg")[0])).size) == 400
+
+
+def _osd_available() -> bool:
+    if not ocr_available():
+        return False
+    import pytesseract
+
+    return "osd" in pytesseract.get_languages()
+
+
+@pytest.mark.skipif(not _osd_available(), reason="needs tesseract with orientation data (osd)")
+def test_sideways_scans_are_turned_upright():
+    from docflow.ingest import upright
+
+    pdf = render_pdf(invoice_text())
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(pdf)) as doc:
+        page = doc.pages[0].to_image(resolution=200).original.convert("RGB")
+    sideways = page.rotate(90, expand=True)
+    assert upright(sideways).size == page.size
+    assert upright(page).size == page.size  # an upright page is left alone
+    buf = io.BytesIO()
+    sideways.save(buf, format="PNG")
+    assert "196.35" in extract_text(buf.getvalue(), "image/png").text
+
+
+def test_kaggle_annotations_become_an_answer_key(tmp_path):
+    from evals.prepare_kaggle_invoices import build, label
+
+    ann = {"DATE": {"text": "Date: 20-Mar-2008"}, "DUE_DATE": {"text": "Due Date : 16-Oct-2016"},
+           "PO_NUMBER": {"text": "PO Number :35"}, "SUB_TOTAL": {"text": "SUB_TOTAL : 725.30  EUR"},
+           "TAX": {"text": "TAX:VAT (3.88%):  28.18 EUR"}, "TOTAL": {"text": "TOTAL : 1,734.33 EUR"},
+           "PAYMENT_DETAILS": {"text": "Bank Name  State Bank\nBank Account Number  11695435"}, "TABLE": [[{}]]}
+    assert label(ann) == {"invoice_number": None, "invoice_date": "2008-03-20", "due_date": "2016-10-16",
+                          "po_number": "35", "vendor_iban": "11695435", "total": "1734.33", "subtotal": "725.30",
+                          "tax_amount": "28.18", "currency": "EUR"}
+    several_rates = {"NUMBER": {"text": "INVOICE # INV17967327"}, "TOTAL": {"text": "TOTAL : 653.95 $"},
+                     "GST(5%)": {"text": "GST(5%) : 4.63"}, "GST(12%)": {"text": "GST(12%) : 9.10"}}
+    assert label(several_rates) == {"invoice_number": "INV17967327", "total": "653.95", "currency": "USD"}
+    src = tmp_path / "src"
+    (src / "Annotations" / "Original_Format").mkdir(parents=True)
+    (src / "images").mkdir()
+    (src / "Annotations" / "Original_Format" / "Template3_Instance0.json").write_text(json.dumps(ann))
+    Image.new("RGB", (60, 80), "white").save(src / "images" / "Template3_Instance0.jpg")
+    assert build(src, tmp_path / "out", 1, 0) == 1
+    row = json.loads((tmp_path / "out" / "labels.jsonl").read_text())
+    assert row["template"] == "template3" and row["line_items"] is None
+    assert (tmp_path / "out" / "docs" / "Template3_Instance0.jpg").exists()
+
+
+def test_scanned_pdf_pages_are_recognised_as_scans():
+    import pdfplumber
+
+    from docflow.ingest import _is_scan
+
+    buf = io.BytesIO()
+    Image.new("RGB", (1240, 1754), "white").save(buf, format="PDF", resolution=150)
+    with pdfplumber.open(io.BytesIO(buf.getvalue())) as scan, pdfplumber.open(io.BytesIO(render_pdf(invoice_text()))) as born_digital:
+        assert _is_scan(scan.pages[0]) and not _is_scan(born_digital.pages[0])
+    assert extract_text(render_pdf(invoice_text()), "application/pdf").scanned is False
+
+
+def test_pdfs_pdfplumber_cannot_open_are_read_with_pdfium(monkeypatch):
+    import pdfplumber
+
+    pdf = render_pdf(invoice_text())
+
+    def broken(*args, **kwargs):
+        raise ValueError("bad page tree")
+
+    monkeypatch.setattr(pdfplumber, "open", broken)
+    result = extract_text(pdf, "application/pdf")
+    assert result.method == "pdf_text" and "196.35" in result.text and result.pages == 1
+    assert len(page_images(pdf, "application/pdf", max_pages=1)) == 1

@@ -15,6 +15,8 @@ export const PROBLEM_LABELS: Record<string, string> = {
   missing_required: "required value missing",
   unreadable_value: "value can't be read",
   not_on_page: "value not printed on the page",
+  not_found_by_ocr: "couldn't be confirmed on the scan",
+  misused_value: "value belongs to another field",
   amounts_do_not_add_up: "amounts don't add up",
   line_items_do_not_add_up: "line items don't add up",
   amount_not_captured: "an amount on the page wasn't captured",

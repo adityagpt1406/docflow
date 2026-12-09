@@ -82,7 +82,7 @@ class DocFlow:
             if not extracted.text.strip() and not images:
                 raise UploadError("no_content", "No text or page image could be read from this file "
                                   "(for scans and photos, install Tesseract or use a vision model)")
-            state = run_agent(self.agent, extracted.text, images)
+            state = run_agent(self.agent, extracted.text, images, extracted.scanned)
         except Exception as exc:  # the document fails; the service keeps going
             log.warning("document failed", extra={"document_id": doc_id, "error": str(exc)[:300]})
             log.debug(traceback.format_exc())

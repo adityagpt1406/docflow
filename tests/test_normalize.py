@@ -57,3 +57,11 @@ def test_amount_round_trips_in_us_and_eu_formats(value):
     grouped = f"{int(int_part):,}"
     assert parse_amount(f"{grouped}.{frac}") == value
     assert parse_amount(f"{grouped.replace(',', '.')},{frac}") == value
+
+
+def test_month_name_dates_with_two_digit_years():
+    from docflow.normalize import parse_date
+
+    assert parse_date("24-Jul-25").value.isoformat() == "2025-07-24"
+    assert parse_date("Dated 5-Aug-25").value.isoformat() == "2025-08-05"
+    assert parse_date("Rate 18 % 25").value is None

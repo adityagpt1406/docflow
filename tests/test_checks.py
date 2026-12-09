@@ -97,3 +97,73 @@ def test_feedback_quotes_the_page_and_says_not_to_force_the_checks():
     assert "<excerpt>Net Total 165.00 EUR</excerpt>" in text
     assert "Don't change a value you read correctly just to make a check pass" in text
     assert ITEMS
+
+
+def test_indian_digit_grouping_counts_as_printed():
+    from docflow.checks import MONEY_RE, amount_renderings
+
+    assert "1,45,970.00" in amount_renderings("145970.00") and "65,43,416.48" in amount_renderings("6543416.48")
+    assert "970.00" in amount_renderings("970") and "1,00,00,000" in amount_renderings("10000000.00")
+    found = [m.group() for m in MONEY_RE.finditer("Taxable 1,45,970.00 | Total ₹ 1,63,486.40 | 6,543,416.48")]
+    assert found == ["1,45,970.00", "₹ 1,63,486.40", "6,543,416.48"]
+
+
+def test_two_digit_year_dates_count_as_printed():
+    from docflow.checks import date_renderings
+
+    assert {"24-Jul-25", "5-Aug-25", "05/08/25"} <= set(date_renderings("2025-07-24") + date_renderings("2025-08-05"))
+
+
+def test_a_tax_printed_in_parts_counts_as_printed():
+    # India: CGST and SGST on separate lines, no single tax figure. The parts' lines are captured too.
+    text = invoice_text(tax="15.68").replace("Tax (19%) 15.68 EUR", "CGST 9% 15.68 EUR\nSGST 9% 15.67 EUR")
+    reading = parse_answer(answer(tax_amount="31.35"))
+    assert codes(check(reading, text)) == []
+    assert ("not_on_page", "tax_amount") in codes(check(parse_answer(answer(tax_amount="31.36")), text))
+
+
+def test_a_printed_round_off_explains_a_small_difference_in_the_total():
+    text = invoice_text(total="196.00") + "Round Off -0.35\n"
+    assert codes(check(parse_answer(answer(total="196.00")), text)) == []
+    assert ("amounts_do_not_add_up", None) in codes(check(parse_answer(answer(total="196.00")),
+                                                          invoice_text(total="196.00")))
+
+
+def test_repeated_and_zero_amounts_need_no_capturing():
+    text = invoice_text(extra="Tax summary: taxable 165.00 tax 31.35\nFreight 0.00 Discount 0.00")
+    assert check(parse_answer(answer()), text) == []
+    assert ("amount_not_captured", None) in codes(check(parse_answer(answer()), invoice_text(extra="Freight 12.50")))
+
+
+def test_on_a_scan_a_misread_character_is_tolerated_and_a_missing_value_weighs_little():
+    ocr = invoice_text().replace("NW-1001", "NW-10O1").replace("196.35", "196.36").replace("DE287364519", "DE2873645I9")
+    reading = parse_answer(answer())
+    assert check(reading, ocr, scanned=True) == []  # O for 0, I for 1, one misread digit in a five-digit amount
+    assert {("not_on_page", "total"), ("not_on_page", "vendor_vat_id")} <= set(codes(check(reading, ocr)))
+    far = invoice_text().replace("Northwind Office Supplies GmbH", "Unreadable smudge").replace("PO-4500012345", "")
+    problems = check(reading, far, scanned=True)
+    assert set(codes(problems)) == {("not_found_by_ocr", "vendor_name"), ("not_found_by_ocr", "po_number")}
+    # A required field OCR can't confirm weighs as much as a blank, so neither replaces the other; an optional
+    # one weighs nothing, so the model is never pushed to drop a value it can see.
+    assert weight(problems) == (3, 0)
+    assert weight(check(parse_answer(answer(vendor_name=None)), far, scanned=True)) == weight(problems)
+    assert weight(check(parse_answer(answer(po_number=None)), far, scanned=True)) == weight(problems)
+
+
+def test_approximate_matching_needs_enough_characters():
+    from docflow.checks import locate_approx
+
+    assert locate_approx("Total 196.36 EUR", "19635", 1) and not locate_approx("Total 196.36 EUR", "1963", 1)
+    assert not locate_approx("Total 186.38 EUR", "19635", 1)
+
+
+def test_discount_lines_and_bracketed_rates_need_no_capturing():
+    text = invoice_text(extra="Total Discount 12.40\nList price 52.00 (-20%)")
+    assert check(parse_answer(answer()), text) == []
+
+
+def test_a_missed_subtotal_shows_even_when_it_equals_the_only_item():
+    text = invoice_text(items=[("Toner cartridge black", "1", "165.00", "165.00")])
+    one_item = [{"description": "Toner cartridge black", "quantity": "1", "unit_price": "165.00", "amount": "165.00"}]
+    problems = codes(check(parse_answer(answer(items=one_item, subtotal=None)), text))
+    assert ("amount_not_captured", None) in problems
