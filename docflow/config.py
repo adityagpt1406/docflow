@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     send_page_images: bool = True  # vision models read the page; set false for a text-only model
     max_page_images: int = 2
     page_image_dpi: int = 150
+    page_image_max_side: int = 1280  # pixels; 1280 reads normal invoice print, 1600 for very small print
     amount_tolerance: str = "0.02"
 
     # Storage and app

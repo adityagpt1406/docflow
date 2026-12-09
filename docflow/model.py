@@ -39,7 +39,7 @@ RULES = (
     "Copy values exactly as printed, keeping the original number and date formatting. Do not calculate, infer, "
     "translate or reformat values, and never work one value out from others: payment terms such as \"Net 30\" "
     "are not a due date, so due_date is null unless a due date is printed. Use null when a field is not printed.",
-    'Copy only the value, without its label: "INV-1001", not "Invoice No: INV-1001".',
+    "Copy only the value, without its label: the invoice number itself, not the words in front of it.",
     "For line items, copy description, quantity, unit price and line amount as printed, one entry per row of the "
     "items table, in order.",
     'For every field give "confidence" (0 to 1): how sure you are that this exact value is printed in the '

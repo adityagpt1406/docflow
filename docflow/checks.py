@@ -20,8 +20,10 @@ from decimal import Decimal, InvalidOperation
 from docflow.normalize import find_ibans, normalize_reading
 from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIELDS, FieldValue, Reading, Span
 
-# A revision is kept only if it lowers the total weight of the problems.
-WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 3, "amounts_do_not_add_up": 2,
+# A revision is kept only if it lowers the total weight of the problems. A value that isn't on the page weighs
+# more than an empty field: when an invoice really doesn't print an invoice number, the honest blank must beat
+# an invented one.
+WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "amounts_do_not_add_up": 2,
            "line_items_do_not_add_up": 1, "amount_not_captured": 1, "bank_account_not_captured": 1}
 MAX_PROBLEMS = 12
 MONEY_RE = re.compile(r"(?<![\w.,/-])-?\(?(?:[$€£₹¥]\s?)?\d{1,3}(?:[.,' ]\d{3})*[.,]\d{2}\)?(?![\d.,]*\d)(?!\s?%)")

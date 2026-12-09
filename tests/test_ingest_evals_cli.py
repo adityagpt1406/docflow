@@ -50,7 +50,9 @@ def test_pdf_text_and_page_images():
     (page,) = page_images(pdf, "application/pdf")
     assert page.startswith(b"\x89PNG")
     (big,) = page_images(png((3200, 2000)), "image/png")
-    assert max(Image.open(io.BytesIO(big)).size) == 1600
+    assert max(Image.open(io.BytesIO(big)).size) == 1280
+    (sharp,) = page_images(png((3200, 2000)), "image/png", max_side=1600)
+    assert max(Image.open(io.BytesIO(sharp)).size) == 1600
     assert page_images(b"not a pdf", "application/pdf") == [] and page_images(b"x", "text/plain") == []
 
 
@@ -114,6 +116,9 @@ def test_the_eval_harness_end_to_end(tmp_path):
     model = ScriptedModel(answer())
     report, predictions = run(Path("evals/datasets/invoices_v1"), 3, 1, False, make_settings(tmp_path),
                               model=model.model)
+    picked, _ = run(Path("evals/datasets/invoices_v1"), None, 0, False, make_settings(tmp_path / "ids"),
+                    model=model.model, ids=["doc_0003", "doc_0017"])
+    assert picked["meta"]["documents"] == 2
     assert report["meta"]["documents"] == 3 and len(predictions) == 3
     assert 0 <= report["fields"]["macro"] <= 1 and "modern_en" in report["by_template"]
     text = markdown(report)

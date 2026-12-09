@@ -120,6 +120,7 @@ python -m evals.run --limit 20 --progress                     # a quick look
 python -m evals.run --revisions 0 --out evals/reports/read-once
 python -m evals.run --revisions 2 --out evals/reports/agent
 python -m evals.compare evals/reports/read-once evals/reports/agent --labels "Read once" "Agent"
+python -m evals.run --ids doc_0003 doc_0017 --out evals/reports/check   # just these documents
 ```
 
 Each document goes through the real pipeline. The report (`report.md`, `report.json`, `predictions.jsonl`) has:
@@ -136,7 +137,22 @@ Each document goes through the real pipeline. The report (`report.md`, `report.j
 | By layout and by format | The holdout layout, scans and e-mails separately |
 | Seconds per document, model calls, tokens | Speed and cost |
 
-**Results.** Not measured with Qwen yet: run `make eval` on your Mac and the numbers go here. Run it twice, with `--revisions 0` and `--revisions 2`, to see what the agent adds over a single read. The harness itself was checked with a stand-in server that answers from the answer key (so its accuracy numbers mean nothing): on the 131 invoices, every invoice marked `extracted` had every field right, the revision loop recovered 49 deliberately dropped subtotals without breaking a field, and each invoice that was flagged had a real problem in the document (amounts that don't add up, or text trying to instruct the model).
+**Results, run 1** (9 December 2026): qwen2.5vl:7b in Ollama on a MacBook Air M3 with 16 GB, page images on, up to 2 revisions, the first 20 documents of the dataset (20 invoices in four layouts, all PDFs: no holdout layout, scans or e-mails yet).
+
+| Metric | Result |
+|---|---|
+| Field accuracy (macro) | 99.6% |
+| Invoices with every field right | 95.0% (19 of 20) |
+| Line items F1 | 100% |
+| Invoice vs. not-invoice | 100% |
+| Invoices that passed every check | 85% (17), every one of them fully right |
+| Seconds per document, p50 / p95 | 93 / 143 |
+
+The one wrong field was on doc_0003, an invoice that prints no invoice number. The model answered "INV-1001", the example number in the prompt's own instructions. The checks caught it (not printed on the page), but the revision that left it empty was thrown away, because an empty required field and an invented value weighed the same. Two fixes followed: the prompt no longer contains an example number, and an invented value now weighs more than an honest blank, so that revision is kept. The other two flagged invoices had real problems in the document: no invoice number at all (doc_0007), and injected text with an amount in it (doc_0017).
+
+Speed: the Mac was swapping (llama-server used 10 GB of the 16 GB, with 4.4 GB swapped out), which accounts for much of the 93 seconds. Page images are now 1280 pixels on the long side instead of 1600 (about a third fewer image tokens).
+
+Before that run, the harness itself was checked with a stand-in server that answers from the answer key (so its accuracy numbers mean nothing): every invoice marked `extracted` had every field right, the revision loop recovered 49 deliberately dropped subtotals without breaking a field, and each flagged invoice had a real problem in the document.
 
 The dataset is synthetic and small. Before relying on the numbers, add your own labelled invoices in the same format (`labels.jsonl` plus the files) and measure on those.
 
@@ -154,6 +170,7 @@ Environment variables (or `.env`), all prefixed `DOCFLOW_`:
 | `MODEL_MAX_OUTPUT_TOKENS`, `MODEL_MAX_INPUT_CHARS` | `4096`, `30000` | Long documents are shortened in the middle |
 | `MAX_REVISIONS` | `2` | Check-and-revise rounds after the first read (`0`: read once) |
 | `SEND_PAGE_IMAGES`, `MAX_PAGE_IMAGES`, `PAGE_IMAGE_DPI` | `true`, `2`, `150` | Page images for vision models |
+| `PAGE_IMAGE_MAX_SIDE` | `1280` | Longest side of a page image in pixels. Fewer pixels, fewer image tokens, faster reads; `1600` for very small print |
 | `DATABASE_URL`, `DATA_DIR` | `sqlite:///./data/docflow.db`, `./data` | |
 | `MAX_UPLOAD_MB`, `MAX_DOCUMENTS` | `15`, `0` (no limit) | |
 | `WORKERS` | `1` | Documents read at the same time; keep 1 for a laptop model |
@@ -183,7 +200,7 @@ docflow/
 └── __main__.py    command line
 evals/             the labelled dataset and its generator, the eval harness, metrics, comparison
 frontend/          the web UI (React, TypeScript, Vite)
-tests/             93 tests, with a scripted stand-in for the model server
+tests/             94 tests, with a scripted stand-in for the model server
 ```
 
 ## Tests
@@ -193,7 +210,7 @@ make test     # pytest with coverage, and the UI tests
 make lint
 ```
 
-93 backend tests (92% line coverage) and 3 UI tests. The model is replaced by a scripted OpenAI-compatible server (`tests/fakes.py`) that answers each round of the conversation, so the whole agent runs in tests: a missed subtotal recovered on revision, a worse revision discarded, a document that doesn't add up keeping its printed values, the round limit, a failed revision keeping the best reading, a failed first read, non-invoices, the JSON-mode fallback, retries, the API end to end, the eval harness and the command line.
+94 backend tests (95% line coverage) and 3 UI tests. The model is replaced by a scripted OpenAI-compatible server (`tests/fakes.py`) that answers each round of the conversation, so the whole agent runs in tests: a missed subtotal recovered on revision, an honest blank kept over an invented value, a worse revision discarded, a document that doesn't add up keeping its printed values, the round limit, a failed revision keeping the best reading, a failed first read, non-invoices, the JSON-mode fallback, retries, the API end to end, the eval harness and the command line.
 
 ## What changed in 2.0, and what's next
 

@@ -40,6 +40,16 @@ def test_a_worse_revision_is_discarded(tmp_path):
     assert doc.problems[0]["code"] == "amount_not_captured"
 
 
+def test_an_honest_blank_beats_an_invented_value(tmp_path):
+    """Real run 1, doc_0003: the invoice prints no number, the model made one up, and the agent must accept the
+    revision that leaves it empty (the document is still flagged: every invoice should have a number)."""
+    text = invoice_text(number="")
+    model = ScriptedModel(answer(invoice_number="INV-1001"), answer(invoice_number=None))
+    doc = make_app(tmp_path, model).process_file(text.encode(), "a.txt")
+    assert outcomes(doc)[:2] == ["read", "kept"] and doc.invoice.invoice_number is None
+    assert doc.status == "needs_attention" and doc.problems[0]["code"] == "missing_required"
+
+
 def test_a_document_that_does_not_add_up_keeps_the_printed_values(tmp_path):
     text = invoice_text(total="199.35")
     model = ScriptedModel(answer(total="199.35"))

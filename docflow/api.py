@@ -190,7 +190,7 @@ def create_app(settings: Settings | None = None, docflow: DocFlow | None = None)
         doc = load(doc_id)
         if doc.content_type != "application/pdf" and not doc.content_type.startswith("image/"):
             raise HTTPException(404, "This document has no pages to show")
-        images = page_images(flow().file_path(doc).read_bytes(), doc.content_type, 110, page)
+        images = page_images(flow().file_path(doc).read_bytes(), doc.content_type, 110, page, max_side=1600)
         if page < 1 or len(images) < page:
             raise HTTPException(404, "No such page")
         return Response(images[page - 1], media_type="image/png", headers={"cache-control": "max-age=3600"})

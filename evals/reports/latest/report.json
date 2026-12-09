@@ -1,0 +1,90 @@
+{
+  "fields": {
+    "documents": 20,
+    "per_field": {
+      "vendor_name": 1.0,
+      "vendor_vat_id": 1.0,
+      "vendor_iban": 1.0,
+      "invoice_number": 0.95,
+      "invoice_date": 1.0,
+      "due_date": 1.0,
+      "po_number": 1.0,
+      "currency": 1.0,
+      "subtotal": 1.0,
+      "tax_amount": 1.0,
+      "total": 1.0
+    },
+    "macro": 0.9955,
+    "all_fields_right": 0.95
+  },
+  "line_items": {
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "expected": 58,
+    "predicted": 58
+  },
+  "classification": {
+    "accuracy": 1.0,
+    "invoices_missed": [],
+    "non_invoices_read_as_invoice": []
+  },
+  "agent": {
+    "documents_revised": 3,
+    "revisions": 3,
+    "revisions_kept": 0,
+    "fields_fixed": 0,
+    "fields_broken": 0,
+    "passed_all_checks": 0.85,
+    "passed_checks_but_wrong": [],
+    "precision_when_checks_pass": 1.0,
+    "flagged_and_actually_wrong": 0.3333
+  },
+  "by_template": {
+    "compact": {
+      "documents": 5,
+      "macro": 1.0,
+      "all_fields_right": 1.0
+    },
+    "german": {
+      "documents": 5,
+      "macro": 1.0,
+      "all_fields_right": 1.0
+    },
+    "modern_en": {
+      "documents": 8,
+      "macro": 0.9886,
+      "all_fields_right": 0.875
+    },
+    "uk_letter": {
+      "documents": 2,
+      "macro": 1.0,
+      "all_fields_right": 1.0
+    }
+  },
+  "by_format": {
+    "pdf": {
+      "documents": 20,
+      "macro": 0.9955,
+      "all_fields_right": 0.95
+    }
+  },
+  "performance": {
+    "seconds_p50": 92.65,
+    "seconds_p95": 143.0,
+    "model_calls_per_document": 1.15,
+    "tokens_in_per_document": 3508,
+    "tokens_out_per_document": 565,
+    "failed": []
+  },
+  "meta": {
+    "model": "qwen2.5vl:7b",
+    "base_url": "http://localhost:11434/v1",
+    "max_revisions": 2,
+    "page_images": true,
+    "documents": 20,
+    "dataset": "evals/datasets/invoices_v1",
+    "wall_seconds": 1910.3,
+    "generated_at": "2026-12-09 16:50:04"
+  }
+}

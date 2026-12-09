@@ -77,8 +77,8 @@ class DocFlow:
         data = (self.files / doc_id).read_bytes()
         try:
             extracted = extract_text(data, content_type)
-            images = (page_images(data, content_type, self.settings.page_image_dpi, self.settings.max_page_images)
-                      if self.settings.send_page_images else [])
+            images = (page_images(data, content_type, self.settings.page_image_dpi, self.settings.max_page_images,
+                                  self.settings.page_image_max_side) if self.settings.send_page_images else [])
             if not extracted.text.strip() and not images:
                 raise UploadError("no_content", "No text or page image could be read from this file "
                                   "(for scans and photos, install Tesseract or use a vision model)")

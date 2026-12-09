@@ -3,6 +3,7 @@
     python -m evals.run                         # the configured model (.env), all 136 documents
     python -m evals.run --limit 20 --progress   # a quick look
     python -m evals.run --revisions 0           # the model's first read only: what does the agent add?
+    python -m evals.run --ids doc_0003 doc_0017 # just these documents
     python -m evals.run --out evals/reports/qwen2.5vl-7b
 
 Each document goes through the real pipeline (file -> text/OCR + page images -> LangGraph agent -> tables) and
@@ -63,8 +64,11 @@ def record(label: dict[str, Any], doc: Document) -> m.Record:
 
 
 def run(dataset: Path, limit: int | None, revisions: int | None, progress: bool,
-        settings: Settings | None = None, model: Any = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        settings: Settings | None = None, model: Any = None,
+        ids: list[str] | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     labels = [json.loads(line) for line in (dataset / "labels.jsonl").read_text().splitlines() if line.strip()]
+    if ids:
+        labels = [label for label in labels if label["id"] in set(ids)]
     labels = labels[:limit] if limit else labels
     tmp = Path(tempfile.mkdtemp(prefix="docflow-eval-"))
     overrides: dict[str, Any] = {"database_url": f"sqlite:///{tmp}/eval.db", "data_dir": tmp}
@@ -135,10 +139,11 @@ def main() -> None:
     parser.add_argument("--dataset", type=Path, default=DATASET)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--revisions", type=int, help="override DOCFLOW_MAX_REVISIONS")
+    parser.add_argument("--ids", nargs="+", help="only these documents, e.g. --ids doc_0003 doc_0017")
     parser.add_argument("--out", type=Path, default=Path("evals/reports/latest"))
     parser.add_argument("--progress", action="store_true")
     args = parser.parse_args()
-    out, predictions = run(args.dataset, args.limit, args.revisions, args.progress)
+    out, predictions = run(args.dataset, args.limit, args.revisions, args.progress, ids=args.ids)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "report.json").write_text(json.dumps(out, indent=2))
     (args.out / "report.md").write_text(markdown(out))

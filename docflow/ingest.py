@@ -161,12 +161,10 @@ def _from_email(data: bytes) -> TextResult:
     return TextResult("\n".join(parts), 1, "email", warnings=warnings)
 
 
-MAX_IMAGE_SIDE = 1600  # pixels; enough for a vision model to read an A4 page, small enough to keep tokens down
-
-
-def _png(image) -> bytes:
+def _png(image, max_side: int) -> bytes:
+    """Fewer pixels, fewer image tokens: the image is what makes a vision model slow on a laptop."""
     image = image.convert("RGB")
-    scale = MAX_IMAGE_SIDE / max(image.size)
+    scale = max_side / max(image.size)
     if scale < 1:
         image = image.resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))))
     buf = io.BytesIO()
@@ -174,14 +172,15 @@ def _png(image) -> bytes:
     return buf.getvalue()
 
 
-def page_images(data: bytes, content_type: str, dpi: int = 150, max_pages: int = 3) -> list[bytes]:
+def page_images(data: bytes, content_type: str, dpi: int = 150, max_pages: int = 3,
+                max_side: int = 1280) -> list[bytes]:
     """PNG renderings of the first pages, for vision models. E-mails and plain text have no page to show."""
     if max_pages <= 0:
         return []
     try:
         if content_type == "application/pdf":
             with pdfplumber.open(io.BytesIO(data)) as pdf:
-                return [_png(page.to_image(resolution=dpi).original) for page in pdf.pages[:max_pages]]
+                return [_png(page.to_image(resolution=dpi).original, max_side) for page in pdf.pages[:max_pages]]
         if content_type.startswith("image/"):
             from PIL import Image
 
@@ -189,7 +188,7 @@ def page_images(data: bytes, content_type: str, dpi: int = 150, max_pages: int =
             with Image.open(io.BytesIO(data)) as img:
                 for i in range(min(getattr(img, "n_frames", 1), max_pages)):
                     img.seek(i)
-                    out.append(_png(img))
+                    out.append(_png(img, max_side))
             return out
     except Exception as exc:  # a page that won't render is not worth failing the document over
         log.warning("page rendering failed", extra={"error": str(exc)[:200]})
