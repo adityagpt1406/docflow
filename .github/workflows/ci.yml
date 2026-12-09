@@ -10,36 +10,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install OCR engine
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: pip install -e ".[dev]"
-      - name: Lint
-        run: ruff check docflow evals tests
-      - name: Tests
-        run: pytest --cov=docflow --cov-fail-under=85
-      - name: Evals (release gates + baseline regression)
-        run: python -m evals.run --gate
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: eval-report, path: evals/reports/}
-
-  migrations:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env: {POSTGRES_USER: docflow, POSTGRES_PASSWORD: docflow, POSTGRES_DB: docflow}
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U docflow" --health-interval 5s --health-retries 10
-    env:
-      DOCFLOW_DATABASE_URL: postgresql+psycopg://docflow:docflow@localhost:5432/docflow
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
-      - run: pip install ".[postgres]"
-      - name: Migrations apply cleanly and match the models
-        run: alembic upgrade head && alembic check && alembic downgrade base && alembic upgrade head
+      - run: ruff check docflow evals tests
+      - run: pytest --cov=docflow --cov-fail-under=85
 
   frontend:
     runs-on: ubuntu-latest

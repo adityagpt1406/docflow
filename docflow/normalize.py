@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, Reading
+
 CURRENCY_SYMBOLS: dict[str, str] = {
     "US$": "USD", "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD",
     "€": "EUR", "£": "GBP", "₹": "INR", "¥": "JPY", "$": "USD",
@@ -72,19 +74,6 @@ def parse_amount(raw: str | None) -> Decimal | None:
     if negative:
         value = -value
     return value.quantize(TWO_DP, rounding=ROUND_HALF_UP)
-
-
-def find_amounts(text: str) -> list[tuple[Decimal, str, int, int]]:
-    """All monetary-looking numbers in ``text`` (percentages excluded) with their spans."""
-    out: list[tuple[Decimal, str, int, int]] = []
-    for m in NUM_TOKEN_RE.finditer(text):
-        tail = text[m.end() : m.end() + 2].lstrip()
-        if tail.startswith("%"):
-            continue
-        value = parse_amount(m.group(0))
-        if value is not None:
-            out.append((value, m.group(0).strip(), m.start(), m.end()))
-    return out
 
 
 def normalize_currency(raw: str | None) -> str | None:
@@ -183,16 +172,78 @@ def normalize_identifier(raw: str | None) -> str | None:
     return s or None
 
 
-def invoice_number_key(raw: str | None) -> str | None:
-    """Key used for duplicate detection: 'INV 0042' == 'inv-0042' == 'INV0042'."""
-    if not raw:
-        return None
-    key = re.sub(r"[^A-Za-z0-9]", "", raw).upper()
-    return key or None
-
-
 def compact_upper(raw: str | None) -> str | None:
     if raw is None:
         return None
     s = re.sub(r"[\s.\-]", "", str(raw)).upper()
     return s or None
+
+
+IBAN_RE = re.compile(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{1,4}){3,8}\b")
+IBAN_LABEL_RE = re.compile(r"^\s*(?:iban|i\.b\.a\.n\.?)\s*[:#.\-]?\s*", re.IGNORECASE)
+
+
+def iban_ok(value: str) -> bool:
+    s = re.sub(r"\s+", "", value).upper()
+    if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", s):
+        return False
+    rearranged = s[4:] + s[:4]
+    return int("".join(str(int(c, 36)) for c in rearranged)) % 97 == 1
+
+
+def find_ibans(text: str) -> list[str]:
+    """Checksum-valid IBANs in the text, as printed."""
+    out: list[str] = []
+    for m in IBAN_RE.finditer(text):
+        parts = m.group(0).split(" ")
+        while parts:  # the pattern can swallow a trailing word ("... 00 BIC"); trim until valid
+            candidate = " ".join(parts)
+            if iban_ok(candidate):
+                out.append(candidate)
+                break
+            parts = parts[:-1]
+    return out
+
+
+def normalize_iban(raw: str) -> str | None:
+    """'IBAN DE89 3704 ...' becomes 'DE89370400440532013000' (models sometimes copy the label too)."""
+    found = find_ibans(raw.upper())
+    if found:
+        return compact_upper(found[0])
+    return compact_upper(IBAN_LABEL_RE.sub("", raw))
+
+
+def normalize_reading(reading: Reading) -> None:
+    """Turn the model's text (as printed) into typed, comparable values, in place."""
+    currency_fv = reading.field("currency")
+    currency = normalize_currency(currency_fv.raw or currency_fv.value)
+    currency_fv.value = currency
+    dayfirst = DAYFIRST_BY_CURRENCY.get(currency) if currency else None
+    for name, fv in reading.fields.items():
+        if name == "currency":
+            continue
+        source = fv.raw if fv.raw is not None else fv.value
+        if source is None or not str(source).strip():
+            fv.value = None
+            continue
+        source = str(source)
+        if name in AMOUNT_FIELDS:
+            amount = parse_amount(source)
+            fv.value = str(amount) if amount is not None else None
+        elif name in DATE_FIELDS:
+            parsed = parse_date(source, dayfirst)
+            fv.value = parsed.value.isoformat() if parsed.value else None
+        elif name == "vendor_iban":
+            fv.value = normalize_iban(source)
+        elif name == "vendor_vat_id":
+            fv.value = compact_upper(source)
+        elif name == "vendor_name":
+            fv.value = " ".join(source.split())
+        else:
+            fv.value = normalize_identifier(source)
+    for item in reading.line_items:
+        for attr in ("quantity", "unit_price", "amount"):
+            raw = getattr(item, attr)
+            if raw is not None:
+                parsed = parse_amount(raw)
+                setattr(item, attr, str(parsed) if parsed is not None else None)

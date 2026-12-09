@@ -1,16 +1,19 @@
-# Render Blueprint: the DocFlow public demo on a free web service.
-# In the Render dashboard: New > Blueprint, pick this repository, then Apply.
-# The AI agent needs a model API: add DOCFLOW_EXTRACTOR_CHAIN, DOCFLOW_OPENAI_BASE_URL and DOCFLOW_OPENAI_API_KEY
-# in the service's Environment tab (never in this file: it's public). See "Publish a free public demo" in README.md.
+# Render Blueprint: the DocFlow public demo on a free web service (New > Blueprint, pick this repository, Apply).
+# Render has no GPU, so the demo calls a hosted model through an OpenAI-compatible API. Set these in the service's
+# Environment tab, never in this file (it's public): DOCFLOW_MODEL, DOCFLOW_MODEL_BASE_URL, DOCFLOW_MODEL_API_KEY.
 services:
   - type: web
     name: docflow
     runtime: docker
     plan: free
-    dockerfilePath: ./deploy/demo/Dockerfile
+    dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /healthz
     autoDeploy: true
     envVars:
-      - key: DOCFLOW_DEMO_SEED_DOCUMENTS
-        value: "40"  # free instances have little CPU; 40 invoices load in a minute or two
+      - key: DOCFLOW_DEMO
+        value: "true"
+      - key: DOCFLOW_MAX_DOCUMENTS
+        value: "200"
+      - key: DOCFLOW_MAX_UPLOAD_MB
+        value: "5"

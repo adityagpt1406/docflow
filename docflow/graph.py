@@ -1,0 +1,138 @@
+"""The invoice agent, as a LangGraph state graph.
+
+    read ──► check ──► (problems left, rounds left, last revision helped?) ──► revise ──► check ...
+                 └──► finish
+
+* **read**: the model reads the document (page images + text) and records the invoice as JSON.
+* **check**: the reading is tested against the document itself (``docflow.checks``). The best reading so far is
+  kept; a revision replaces it only if it has fewer (weighted) problems, so a model can't make a good reading
+  worse by "fixing" a correct value to make a check pass.
+* **revise**: the problems go back to the model, which records a corrected invoice.
+* **finish**: the best reading is normalised (typed amounts, ISO dates, codes), every value is located on the
+  page, and the document gets its status: ``extracted`` (every check passed), ``needs_attention`` (problems
+  left after the last round) or ``not_invoice``.
+
+New steps (a vendor lookup, a second model for hard cases, a human approval step) are new nodes and edges.
+"""
+
+from __future__ import annotations
+
+import time
+from decimal import Decimal
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from docflow.checks import Problem, check, feedback, ground, weight
+from docflow.config import Settings
+from docflow.model import ChatModel, ModelError
+from docflow.normalize import normalize_reading
+from docflow.schema import Reading, Usage
+
+
+class AgentState(TypedDict, total=False):
+    text: str
+    images: list[bytes]
+    # the latest answer
+    reading: Reading
+    content: str
+    # the best answer so far
+    best: Reading
+    best_content: str
+    problems: list[Problem]
+    improved: bool
+    revision_failed: bool
+    round: int
+    steps: list[dict[str, Any]]
+    usage: Usage
+    started: float
+    # the result
+    status: str
+    seconds: float
+
+
+def build_agent(model: ChatModel, settings: Settings):
+    tolerance = Decimal(settings.amount_tolerance)
+
+    def read(state: AgentState) -> AgentState:
+        answer = model.read(state["text"], state["images"])  # a failure here fails the document
+        usage = Usage()
+        usage.add(answer.usage)
+        return {"reading": answer.reading, "content": answer.content, "round": 0, "usage": usage,
+                "steps": [], "started": state.get("started", time.monotonic())}
+
+    def check_node(state: AgentState) -> AgentState:
+        reading, steps = state["reading"], list(state["steps"])
+        problems = check(reading, state["text"], tolerance)
+        if state["round"] == 0:
+            steps.append({"step": "read", "document_type": reading.document_type,
+                          "fields": {n: fv.raw for n, fv in reading.fields.items()},
+                          "problems": [p.to_dict() for p in problems]})
+            return {"best": reading, "best_content": state["content"], "problems": problems, "improved": True,
+                    "steps": steps}
+        improved = weight(problems) < weight(state["problems"])
+        steps.append({"step": "revise", "round": state["round"], "outcome": "kept" if improved else "discarded",
+                      "changes": _changes(state["best"], reading), "problems": [p.to_dict() for p in problems]})
+        if not improved:
+            return {"improved": False, "steps": steps}
+        return {"best": reading, "best_content": state["content"], "problems": problems, "improved": True,
+                "steps": steps}
+
+    def next_step(state: AgentState) -> str:
+        if state["problems"] and state["improved"] and state["round"] < settings.max_revisions:
+            return "revise"
+        return "finish"
+
+    def revise(state: AgentState) -> AgentState:
+        round_no = state["round"] + 1
+        try:
+            answer = model.revise(state["text"], state["images"], state["best_content"], feedback(state["problems"]))
+        except ModelError as exc:  # the best reading so far still stands
+            steps = [*state["steps"], {"step": "revise", "round": round_no, "outcome": "failed", "error": str(exc)}]
+            return {"round": round_no, "steps": steps, "revision_failed": True}
+        usage = state["usage"].model_copy()
+        usage.add(answer.usage)
+        return {"reading": answer.reading, "content": answer.content, "round": round_no, "usage": usage,
+                "revision_failed": False}
+
+    def finish(state: AgentState) -> AgentState:
+        best = state["best"].model_copy(deep=True)
+        normalize_reading(best)
+        if state["text"].strip():
+            ground(state["text"], best)
+        else:
+            best.warnings.append("no_text_layer: values were read from the page images and couldn't be checked")
+        if best.document_type not in (None, "invoice"):
+            status = "not_invoice"
+        else:
+            status = "needs_attention" if state["problems"] else "extracted"
+        return {"best": best, "status": status, "seconds": round(time.monotonic() - state["started"], 2)}
+
+    graph = StateGraph(AgentState)
+    graph.add_node("read", read)
+    graph.add_node("check", check_node)
+    graph.add_node("revise", revise)
+    graph.add_node("finish", finish)
+    graph.add_edge(START, "read")
+    graph.add_edge("read", "check")
+    graph.add_conditional_edges("check", next_step, {"revise": "revise", "finish": "finish"})
+    graph.add_conditional_edges("revise", lambda s: "finish" if s.get("revision_failed") else "check",
+                                {"check": "check", "finish": "finish"})
+    graph.add_edge("finish", END)
+    return graph.compile()
+
+
+def _changes(before: Reading, after: Reading) -> list[dict[str, str | None]]:
+    out = []
+    for name in before.fields:
+        old, new = before.field(name).raw, after.field(name).raw
+        if (old or None) != (new or None):
+            out.append({"field": name, "before": old, "after": new})
+    if len(before.line_items) != len(after.line_items):
+        out.append({"field": "line_items", "before": str(len(before.line_items)), "after": str(len(after.line_items))})
+    return out
+
+
+def run_agent(agent, text: str, images: list[bytes]) -> AgentState:
+    return agent.invoke({"text": text, "images": images, "started": time.monotonic()},
+                        {"recursion_limit": 50})

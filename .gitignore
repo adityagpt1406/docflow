@@ -2,6 +2,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.hypothesis/
 .coverage
 htmlcov/
 *.egg-info/
@@ -9,7 +11,5 @@ htmlcov/
 data/
 frontend/node_modules/
 frontend/dist/
-evals/reports/predictions.jsonl
-deploy/huggingface/build/
-.hypothesis/
-.mypy_cache/
+evals/reports/*/predictions.jsonl
+build/
