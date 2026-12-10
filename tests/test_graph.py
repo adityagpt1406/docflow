@@ -112,3 +112,21 @@ def test_reprocessing_replaces_the_invoice(tmp_path):
     model.answers = (answer(total="196.35", invoice_number="NW-1001"),)
     again = app.process(doc.id)
     assert again.status == "extracted" and again.invoice.id != doc.invoice.id
+
+
+def test_a_revision_cannot_drop_values_no_check_questioned(tmp_path):
+    # The first reading has a wrong PO number (misused: it repeats the invoice number). The revision fixes it but
+    # also empties the correct subtotal and due date: those come back, and the fix is kept.
+    model = ScriptedModel(answer(po_number="NW-1001"), answer(subtotal=None, due_date=None))
+    doc = make_app(tmp_path, model).process_file(invoice_text().encode(), "a.txt")
+    assert outcomes(doc) == ["read", "kept"] and doc.status == "extracted"
+    assert sorted(doc.steps[1]["restored"]) == ["due_date", "subtotal"]
+    assert str(doc.invoice.subtotal) == "165.00" and doc.invoice.po_number == "PO-4500012345"
+
+
+def test_a_tax_printed_in_parts_is_summed_on_revision(tmp_path):
+    text = invoice_text(tax="15.68").replace("Tax (19%) 15.68 EUR", "CGST 9.5% 15.68 EUR\nSGST 9.5% 15.67 EUR")
+    model = ScriptedModel(answer(tax_amount="15.68"), answer(tax_amount="31.35"))
+    doc = make_app(tmp_path, model).process_file(text.encode(), "a.txt")
+    assert outcomes(doc) == ["read", "kept"] and str(doc.invoice.tax_amount) == "31.35"
+    assert "15.68 + 15.67 = 31.35" in model.feedback(1)

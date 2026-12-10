@@ -193,3 +193,30 @@ def test_an_item_code_is_not_the_invoice_number():
     reading = parse_answer(answer(items=lines, invoice_number="669353", subtotal="570.36", tax_amount="0.00",
                                   total="570.36"))
     assert ("misused_value", "invoice_number") in codes(check(reading, text))
+
+
+def test_the_arithmetic_problem_points_at_printed_amounts_that_add_up():
+    # A GST invoice: the model took the total as the subtotal and one IGST line as the tax.
+    text = invoice_text(subtotal_label="Taxable Amount", subtotal="165.00", tax="20.00", total="196.35").replace(
+        "Tax (19%) 20.00 EUR", "IGST 12% 20.00 EUR\nIGST 18% 11.35 EUR")
+    problems = check(parse_answer(answer(subtotal="196.35", tax_amount="20.00")), text)
+    messages = " ".join(p.message for p in problems)
+    assert ("tax_in_parts", "tax_amount") in codes(problems) and "20.00 + 11.35 = 31.35" in messages
+    assert "165.00 + 31.35 = 196.35" in messages and "may be the subtotal" in messages
+
+
+def test_the_line_item_problem_points_at_the_amounts_before_tax():
+    items = [("Printer paper A4 (500 sheets)", "10", "45.00", "53.55"), ("Toner cartridge black", "2", "120.00", "142.80")]
+    lines = [{"description": "Printer paper A4 (500 sheets)", "quantity": "10", "amount": "53.55"},
+             {"description": "Toner cartridge black", "quantity": "2", "amount": "142.80"}]
+    problems = check(parse_answer(answer(items=lines)), invoice_text(items=items))
+    hint = next(p.message for p in problems if p.code == "line_items_do_not_add_up")
+    assert "45.00, 120.00" in hint and "before tax" in hint
+
+
+def test_a_bank_account_needs_a_bank_label():
+    text = invoice_text(iban=None, extra="Ack No. : 112526156507263")
+    problems = codes(check(parse_answer(answer(vendor_bank_account="112526156507263")), text))
+    assert ("misused_value", "vendor_bank_account") in problems
+    text = invoice_text(iban=None, extra="Bank Details:\nHDFC Bank\n112526156507263")
+    assert check(parse_answer(answer(vendor_bank_account="112526156507263")), text) == []

@@ -17,6 +17,7 @@ New steps (a vendor lookup, a second model for hard cases, a human approval step
 
 from __future__ import annotations
 
+import json
 import time
 from decimal import Decimal
 from typing import Any, TypedDict
@@ -71,13 +72,17 @@ def build_agent(model: ChatModel, settings: Settings):
                           "problems": [p.to_dict() for p in problems]})
             return {"best": reading, "best_content": state["content"], "problems": problems, "improved": True,
                     "steps": steps}
+        reading, content, restored = _keep_unflagged_values(state["best"], reading, state["content"],
+                                                             state["problems"])
+        if restored:
+            problems = check(reading, state["text"], tolerance, state.get("scanned", False))
         improved = weight(problems) < weight(state["problems"])
         steps.append({"step": "revise", "round": state["round"], "outcome": "kept" if improved else "discarded",
-                      "changes": _changes(state["best"], reading), "problems": [p.to_dict() for p in problems]})
+                      "changes": _changes(state["best"], reading), "restored": restored,
+                      "problems": [p.to_dict() for p in problems]})
         if not improved:
             return {"improved": False, "steps": steps}
-        return {"best": reading, "best_content": state["content"], "problems": problems, "improved": True,
-                "steps": steps}
+        return {"best": reading, "best_content": content, "problems": problems, "improved": True, "steps": steps}
 
     def next_step(state: AgentState) -> str:
         # problems that weigh nothing (OCR couldn't confirm an optional value) aren't worth another round
@@ -123,6 +128,33 @@ def build_agent(model: ChatModel, settings: Settings):
                                 {"check": "check", "finish": "finish"})
     graph.add_edge("finish", END)
     return graph.compile()
+
+
+# Problems that say a value is wrong, so emptying that field is a fix.
+WRONG_VALUE = frozenset({"not_on_page", "misused_value", "unreadable_value", "tax_in_parts"})
+
+
+def _keep_unflagged_values(best: Reading, revised: Reading, content: str,
+                           problems: list[Problem]) -> tuple[Reading, str, list[str]]:
+    """A revision is judged as a whole, so a real fix could carry along values the model dropped for no reason
+    (it emptied three correct amounts while fixing a bank account). A value can only be emptied when a check
+    said that value is wrong; any other dropped value is put back."""
+    flagged = {p.field for p in problems if p.code in WRONG_VALUE}
+    restored = [n for n, fv in best.fields.items()
+                if fv.raw not in (None, "") and revised.field(n).raw in (None, "") and n not in flagged]
+    if not restored:
+        return revised, content, []
+    revised = revised.model_copy(deep=True)
+    for name in restored:
+        revised.fields[name] = best.field(name).model_copy()
+    try:
+        data = json.loads(content)
+        for name in restored:
+            data["fields"][name] = {"value": best.field(name).raw, "confidence": best.field(name).confidence}
+        content = json.dumps(data, ensure_ascii=False)
+    except (ValueError, KeyError, TypeError):
+        pass  # the answer sent back next round keeps the blanks; the record itself has the values
+    return revised, content, restored
 
 
 def _changes(before: Reading, after: Reading) -> list[dict[str, str | None]]:

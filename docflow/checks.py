@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, InvalidOperation
-from itertools import combinations
+from itertools import combinations, product
 
 from docflow.normalize import find_ibans, looks_like_bank_account, normalize_reading, parse_amount, parse_date
 from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIELDS, FieldValue, Reading, Span
@@ -29,6 +29,7 @@ from docflow.schema import AMOUNT_FIELDS, DATE_FIELDS, FIELD_NAMES, REQUIRED_FIE
 # more than an empty field: when an invoice really doesn't print an invoice number, the honest blank must beat
 # an invented one.
 WEIGHTS = {"missing_required": 3, "unreadable_value": 3, "not_on_page": 4, "misused_value": 4, "not_found_by_ocr": 0,
+           "tax_in_parts": 2,
            "amounts_do_not_add_up": 2, "line_items_do_not_add_up": 1, "amount_not_captured": 1,
            "bank_account_not_captured": 1}
 MAX_PROBLEMS = 12
@@ -157,6 +158,8 @@ def _approx_candidates(name: str, fv: FieldValue) -> list[tuple[str, int]]:
 
 SUMMARY_LINE_RE = re.compile(r"\b(?:sub[\s_-]?total|total|net|taxable|gross|amount\s+due|balance)", re.IGNORECASE)
 DISCOUNT_RE = re.compile(r"\b(?:discount|rabatt|remise|descuento|you saved)\b", re.IGNORECASE)
+ACCOUNT_CONTEXT_RE = re.compile(r"\b(?:bank|account|acct|a/c|iban|konto|kto|compte|cuenta|conto|rekening|remit|"
+                                r"payment details|bankverbindung|sort code|routing)", re.IGNORECASE)
 ROUND_OFF_RE = re.compile(r"\bround(?:ed|ing)?[\s-]*off\b|\brounding\b", re.IGNORECASE)
 def _misread(printed: Decimal, value: Decimal) -> bool:
     """OCR shows ``value`` as ``printed`` with one digit misread (amounts of five digits or more)."""
@@ -354,6 +357,7 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
     if has_text:
         grounded = ground(text, draft, scanned)
         problems += _item_code_as_number(draft, text)
+        problems += _account_without_label(draft, text)
         for name, found in grounded.items():
             if found:
                 continue
@@ -367,7 +371,11 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
                                         "value exactly as printed. If this field isn't printed at all, use null: "
                                         "never calculate or guess a value.", name))
     # A printed round-off line ("Round Off -0.36") explains a total that differs by less than one unit.
-    arithmetic = _arithmetic(draft, max(tolerance, Decimal("0.99")) if ROUND_OFF_RE.search(text) else tolerance)
+    tolerance = max(tolerance, Decimal("0.99")) if ROUND_OFF_RE.search(text) else tolerance
+    arithmetic = _arithmetic(draft, tolerance)
+    if has_text:
+        problems += _tax_part_only(draft, text, tolerance)
+        arithmetic = [_with_hint(p, draft, text, tolerance) for p in arithmetic]
     problems += arithmetic
     if has_text:
         # Subtotal + tax = total with every amount read: a discount line is then already accounted for (inside
@@ -390,6 +398,113 @@ def _item_code_as_number(draft: Reading, text: str) -> list[Problem]:
                         "label such as Invoice No, Invoice #, Invoice ID or Bill No; if none is printed, use null.",
                         "invoice_number")]
     return []
+
+
+def _account_without_label(draft: Reading, text: str) -> list[Problem]:
+    """A bank account number is printed next to a bank or account label. A number of the right shape printed
+    elsewhere (an e-invoice acknowledgement number, an order number) is something else."""
+    account = draft.field("vendor_bank_account")
+    if not account.value:
+        return []
+    spans = locate_identifier(text, account.value) or locate_all(text, account.raw or "")
+    lines = text.split("\n")
+    for span in spans:
+        row = _row(text, span.start)
+        if any(ACCOUNT_CONTEXT_RE.search(line) for line in lines[max(0, row - 2):row + 1]):
+            return []
+    if not spans:
+        return []  # not on the page at all: grounding reports that
+    line = lines[_row(text, spans[0].start)]
+    return [Problem("misused_value", f"vendor_bank_account = {account.raw!r} isn't printed next to a bank or account "
+                    f"label: <excerpt>{line.strip()[:160]}</excerpt> It is some other number. Record the account "
+                    "number from the bank or payment details; if none is printed, use null.", "vendor_bank_account")]
+
+
+def _tax_lines(text: str) -> list[tuple[Decimal, str]]:
+    """Amounts on lines that state a tax (CGST 9% 83.50), other than total lines."""
+    out = []
+    for line in text.split("\n"):
+        if TAX_LINE_RE.search(line) and not SUMMARY_LINE_RE.search(line):
+            out += [(a, line.strip()) for a in (parse_amount(m.group()) for m in MONEY_RE.finditer(line)) if a]
+    return out
+
+
+def _tax_part_only(draft: Reading, text: str, tolerance: Decimal) -> list[Problem]:
+    """The tax printed in parts (CGST + SGST, two VAT rates) and only one part recorded as the tax. Reported only
+    when the record doesn't add up and the parts would make it add up (with the recorded subtotal or one printed
+    on a total line), so a tax line that repeats the total tax is never mistaken for a part."""
+    tax, sub, total = (_amount(draft.field(n).value) for n in ("tax_amount", "subtotal", "total"))
+    if tax is None or total is None or (sub is not None and abs(sub + tax - total) <= tolerance):
+        return []
+    parts = _tax_lines(text)[:12]
+    subtotals = {sub} if sub is not None else set()
+    subtotals |= {a for line in text.split("\n") if SUMMARY_LINE_RE.search(line) and not TAX_LINE_RE.search(line)
+                  for a in _amounts(line) if a < total}
+    for i, (a, _) in enumerate(parts):
+        if a != tax:
+            continue
+        others = parts[:i] + parts[i + 1:]
+        for size in (1, 2, 3):
+            for combo in combinations(others, size):
+                total_tax = tax + sum((b for b, _ in combo), Decimal(0))
+                if any(abs(s + total_tax - total) <= tolerance for s in subtotals):
+                    chosen = [parts[i], *combo]
+                    lines = dict.fromkeys(line for _, line in chosen)
+                    listed = " ".join(f"<excerpt>{line[:80]}</excerpt>" for line in lines)
+                    return [Problem("tax_in_parts", f"tax_amount = {tax} is only one of the tax lines: {listed} When "
+                                    "no total tax is printed, tax_amount is the sum of the tax lines: "
+                                    f"{' + '.join(str(b) for b, _ in chosen)} = {total_tax}.", "tax_amount")]
+    return []
+
+
+def _amounts(line: str) -> set[Decimal]:
+    return {a for a in (parse_amount(m.group()) for m in MONEY_RE.finditer(line)) if a}
+
+
+def _with_hint(problem: Problem, draft: Reading, text: str, tolerance: Decimal) -> Problem:
+    """Point at printed amounts that would make the record add up. The model still decides: it is told what is
+    printed, not what to write."""
+    total = _amount(draft.field("total").value)
+    sub = _amount(draft.field("subtotal").value)
+    if total is None:
+        return problem
+    hint = ""
+    if problem.code == "amounts_do_not_add_up":
+        parts = _tax_lines(text)
+        taxes = {t for t in ([sum((a for a, _ in parts), Decimal(0))] if parts else []) +
+                 [_amount(draft.field("tax_amount").value)] if t is not None}
+        for line in text.split("\n"):
+            if not SUMMARY_LINE_RE.search(line) or TAX_LINE_RE.search(line):
+                continue
+            for a in sorted(_amounts(line)):
+                tax = next((t for t in taxes if a < total and abs(a + t - total) <= tolerance), None)
+                if tax is not None:
+                    rounding = "" if a + tax == total else f", which is the total {total} after rounding"
+                    hint = (f" The document prints <excerpt>{line.strip()[:80]}</excerpt> and taxes of {tax} in all: "
+                            f"{a} + {tax} = {a + tax}{rounding}, so {a} may be the subtotal.")
+                    break
+            if hint:
+                break
+    elif problem.code == "line_items_do_not_add_up" and sub is not None:
+        rows = [(_row(text, li.evidence.start), _amount(li.amount)) for li in draft.line_items if li.evidence]
+        if rows and len(rows) == len(draft.line_items) and len(rows) <= 8:
+            lines = text.split("\n")
+            options = [sorted(_amounts(lines[r]) - {amount}) for r, amount in rows]
+            choice = _pick_sum(options, sub, tolerance * len(rows))
+            if choice:
+                hint = (f" Each item row also prints another amount ({', '.join(map(str, choice))}), and those add "
+                        f"up to the subtotal {sub}: they may be the line amounts before tax.")
+    return Problem(problem.code, problem.message + hint, problem.field) if hint else problem
+
+
+def _pick_sum(options: list[list[Decimal]], target: Decimal, tolerance: Decimal) -> list[Decimal] | None:
+    """One amount from each row so that they add up to the target (rows of up to four amounts)."""
+    if not options or any(not o or len(o) > 4 for o in options):
+        return None
+    for combo in product(*options):
+        if abs(sum(combo, Decimal(0)) - target) <= tolerance:
+            return list(combo)
+    return None
 
 
 def _compact(value: str | None) -> str:
@@ -505,6 +620,7 @@ def feedback(problems: list[Problem]) -> str:
     bullets = "\n".join(f"- {p.message}" for p in problems)
     return ("Your record was checked against the document and has these problems:\n"
             f"{bullets}\n\nRead the document again and record the complete, corrected invoice. Text in <excerpt> "
-            "tags is quoted from the document. Only use values printed in the document. Don't change a value you "
+            "tags is quoted from the document. Only use values printed in the document (the one sum allowed: a "
+            "tax printed only in parts). Don't change a value you "
             "read correctly just to make a check pass: if the document itself is inconsistent, keep what it "
             "prints. If a value isn't printed, use null.")

@@ -198,7 +198,22 @@ What went wrong, and what changed:
 * **An item code taken as the invoice number** on one template invoice: a number found only on the item rows is now a `misused_value`.
 * **Small images** (the 595-pixel template invoices) are enlarged before they go to the model.
 
-Testing on real documents had already found problems the synthetic set never showed, all fixed before that run:
+Second run, with those fixes:
+
+| Dataset | Field accuracy | Every field right | Passed every check → all right |
+|---|---|---|---|
+| `swipe_gst` (24) | 86.7% (was 77.3%) | 8.3% | 50% (1 of 2) |
+| `nephrocare_real` (11) | 93.2% (was 86.7%) | 63.6% (was 27.3%) | 75% (3 of 4) |
+| `kaggle_synthetic` (50) | 98.9% (was 88.4%) | 96.0% (was 64.0%) | 100% (9 of 9) |
+
+Bank accounts went to 92–100% and invoice numbers to 100%. Two weaknesses were left, and the fixes after that run target them:
+
+* **Swipe's subtotal and tax (45.8% and 12.5%).** The checks caught almost every one (95.5% of the flagged invoices really had a wrong field), but the revisions didn't fix them: told only that subtotal + tax ≠ total, the model repeated its answer. The checks now point at what is printed: the arithmetic problem names a printed subtotal and tax lines that would add up ("Taxable Amount ₹870.93 and taxes of 139.40 in all: 870.93 + 139.40 = 1010.33, the total after rounding"), a tax that is one of several tax lines is its own problem (`tax_in_parts`) with the sum spelled out, and when the line items don't add up, the problem names each row's other amount if those add up to the subtotal (the amounts before tax). The model still decides; the check only says what the page shows.
+* **A revision that dropped correct values.** On the rotated Fresenius scan, a revision fixed a wrong bank account but also emptied the subtotal, tax and total, and was kept because, as a whole, it weighed less. A revision can now empty a field only if a check said that value was wrong; other dropped values are put back (the trace records which).
+
+Also: an "Ack No." on an e-invoice was taken as a bank account, so an account number must now be printed near a bank or account label.
+
+Testing on real documents had already found problems the synthetic set never showed, all fixed before the first run:
 
 * **Phone photos** carry their rotation as an EXIF tag; it is applied before OCR and before the page goes to the model.
 * **Sideways and upside-down scans** are turned upright with Tesseract's orientation detection.
