@@ -157,6 +157,8 @@ def _approx_candidates(name: str, fv: FieldValue) -> list[tuple[str, int]]:
 
 
 SUMMARY_LINE_RE = re.compile(r"\b(?:sub[\s_-]?total|total|net|taxable|gross|amount\s+due|balance)", re.IGNORECASE)
+TOTAL_LINE_RE = re.compile(r"\b(?:grand\s+)?total\b|amount\s+(?:due|payable)|balance\s+due", re.IGNORECASE)
+SUBTOTAL_LINE_RE = re.compile(r"\b(?:sub[\s_-]?total|net\s+(?:total|amount)|taxable)", re.IGNORECASE)
 DISCOUNT_RE = re.compile(r"\b(?:discount|rabatt|remise|descuento|you saved)\b", re.IGNORECASE)
 ACCOUNT_CONTEXT_RE = re.compile(r"\b(?:bank|account|acct|a/c|iban|konto|kto|compte|cuenta|conto|rekening|remit|"
                                 r"payment details|bankverbindung|sort code|routing)", re.IGNORECASE)
@@ -358,6 +360,7 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
         grounded = ground(text, draft, scanned)
         problems += _item_code_as_number(draft, text)
         problems += _account_without_label(draft, text)
+        problems += _amount_on_wrong_line(draft, text)
         for name, found in grounded.items():
             if found:
                 continue
@@ -369,7 +372,7 @@ def check(reading: Reading, text: str, tolerance: Decimal = Decimal("0.02"), sca
             else:
                 problems.append(Problem("not_on_page", f"{name} = {raw!r} isn't printed in the document. Copy the "
                                         "value exactly as printed. If this field isn't printed at all, use null: "
-                                        "never calculate or guess a value.", name))
+                                        "never calculate or guess a value." + _total_lines_hint(name, text), name))
     # A printed round-off line ("Round Off -0.36") explains a total that differs by less than one unit.
     tolerance = max(tolerance, Decimal("0.99")) if ROUND_OFF_RE.search(text) else tolerance
     arithmetic = _arithmetic(draft, tolerance)
@@ -398,6 +401,54 @@ def _item_code_as_number(draft: Reading, text: str) -> list[Problem]:
                         "label such as Invoice No, Invoice #, Invoice ID or Bill No; if none is printed, use null.",
                         "invoice_number")]
     return []
+
+
+def _total_lines_hint(name: str, text: str) -> str:
+    """For a total the model worked out instead of copying: the lines that print a total."""
+    if name != "total":
+        return ""
+    lines = [line.strip() for line in text.split("\n") if TOTAL_LINE_RE.search(line) and _amounts(line)
+             and not any(r.search(line) for r in (SUBTOTAL_LINE_RE, TAX_LINE_RE, DISCOUNT_RE))][:2]
+    if not lines:
+        return ""
+    return " Lines that print a total: " + " ".join(f"<excerpt>{line[:80]}</excerpt>" for line in lines)
+
+
+def _amount_on_wrong_line(draft: Reading, text: str) -> list[Problem]:
+    """An amount copied from the wrong line: a tax taken from a discount, round-off or "Taxable Amount" line; a
+    total taken from an item row (the row's amount with tax) when a Total line prints another amount."""
+    lines = text.split("\n")
+    item_rows = {_row(text, li.evidence.start) for li in draft.line_items if li.evidence}
+    out = []
+    for name in ("subtotal", "tax_amount", "total"):
+        value = _amount(draft.field(name).value)
+        if not value:
+            continue
+        rows = [i for i, line in enumerate(lines) if value in _amounts(line)]
+        if not rows or not all(_other_line(name, lines[i], i in item_rows) for i in rows):
+            continue
+        where = lines[rows[0]].strip()[:80]
+        hint = ""
+        if name == "tax_amount" and (parts := _tax_lines(text)):
+            hint = (f" The tax lines print {' + '.join(str(a) for a, _ in parts)} = "
+                    f"{sum((a for a, _ in parts), Decimal(0))}.")
+        elif name == "tax_amount":
+            hint = " No tax line is printed: if the document charges no tax, tax_amount is 0.00 or null."
+        elif name == "total":
+            hint = _total_lines_hint("total", text)
+        out.append(Problem("misused_value", f"{name} = {draft.field(name).raw!r} is printed only on <excerpt>{where}"
+                           f"</excerpt>, which isn't the document's {name.replace('_', ' ')}.{hint}", name))
+    return out
+
+
+def _other_line(name: str, line: str, item_row: bool) -> bool:
+    """Whether a line printing this amount is some other figure than the field: a discount or round-off line, a
+    "Taxable Amount" line for the tax, or an item row for the total."""
+    if ROUND_OFF_RE.search(line) or DISCOUNT_RE.search(line):
+        return True
+    if name == "tax_amount":
+        return bool(SUBTOTAL_LINE_RE.search(line)) and not TAX_LINE_RE.search(line)
+    return name == "total" and item_row
 
 
 def _account_without_label(draft: Reading, text: str) -> list[Problem]:

@@ -213,6 +213,16 @@ Bank accounts went to 92–100% and invoice numbers to 100%. Two weaknesses were
 
 Also: an "Ack No." on an e-invoice was taken as a bank account, so an account number must now be printed near a bank or account label.
 
+Third run, with those fixes:
+
+| Dataset | Field accuracy | Every field right | Passed every check → all right | Revisions: fields fixed / broken |
+|---|---|---|---|---|
+| `swipe_gst` (24) | 96.2% (was 86.7%) | 62.5% (was 8.3%) | 67% (2 of 3) | 29 / 2 |
+| `nephrocare_real` (11) | 96.6% (was 93.2%) | 81.8% (was 63.6%) | 100% (5 of 5) | 5 / 0 |
+| `kaggle_synthetic` (50) | 99.7% (was 98.9%) | 98.0% (was 96.0%) | 100% (9 of 9) | 1 / 0 |
+
+Pointing the feedback at printed amounts is what moved Swipe: the revisions went from fixing almost nothing to fixing 29 fields. What was left on Swipe were amounts copied from the wrong line: the tax from the "Total Discount" or "Round Off" line, and the total from an item row (which prints the line's amount with tax, 854.05) instead of the Total line (854.00, after the round-off); one revision made exactly that swap. These are now `misused_value` problems that quote the line the value came from and the lines that hold the right one ("The tax lines print 61.28 + 61.28 + 9.38 + 9.38 = 141.32"). A total that isn't printed (Kansal's, worked out as subtotal + tax) is now answered with the lines that print a total. Two Swipe taxes differ from the key by 0.01: the item rows print the tax rounded one way and the CGST/SGST lines the other, and both are printed.
+
 Testing on real documents had already found problems the synthetic set never showed, all fixed before the first run:
 
 * **Phone photos** carry their rotation as an EXIF tag; it is applied before OCR and before the page goes to the model.

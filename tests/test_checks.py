@@ -220,3 +220,29 @@ def test_a_bank_account_needs_a_bank_label():
     assert ("misused_value", "vendor_bank_account") in problems
     text = invoice_text(iban=None, extra="Bank Details:\nHDFC Bank\n112526156507263")
     assert check(parse_answer(answer(vendor_bank_account="112526156507263")), text) == []
+
+
+def test_an_amount_copied_from_the_wrong_line_is_reported():
+    gst = invoice_text(subtotal_label="Taxable Amount", tax="15.68", total="196.35").replace(
+        "Tax (19%) 15.68 EUR", "CGST 9.5% 15.68 EUR\nSGST 9.5% 15.67 EUR\nTotal Discount 22.80 EUR\nRound Off 0.04")
+    tax_from_discount = check(parse_answer(answer(tax_amount="22.80")), gst)
+    message = next(p.message for p in tax_from_discount if p.code == "misused_value")
+    assert "Total Discount 22.80 EUR" in message and "15.68 + 15.67 = 31.35" in message
+    assert ("misused_value", "tax_amount") in codes(check(parse_answer(answer(tax_amount="0.04")), gst))
+    assert ("misused_value", "tax_amount") in codes(check(parse_answer(answer(tax_amount="165.00")), gst))
+
+
+def test_a_total_taken_from_an_item_row_is_reported():
+    # A GST row prints the line's amount with tax; the Total line prints the rounded total.
+    items = [("Toner cartridge black", "1", "165.00", "196.36")]
+    text = invoice_text(items=items, subtotal="165.00", tax="31.35", total="196.00") + "Round Off -0.35\n"
+    lines = [{"description": "Toner cartridge black", "quantity": "1", "unit_price": "165.00", "amount": "196.36"}]
+    problems = check(parse_answer(answer(items=lines, total="196.36")), text)
+    message = next(p.message for p in problems if p.code == "misused_value")
+    assert "isn't the document's total" in message and "Total Due 196.00 EUR" in message
+
+
+def test_a_calculated_total_is_pointed_at_the_printed_one():
+    problems = check(parse_answer(answer(total="200.00")), invoice_text())
+    message = next(p.message for p in problems if p.code == "not_on_page")
+    assert "Lines that print a total: <excerpt>Total Due 196.35 EUR</excerpt>" in message
