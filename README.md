@@ -223,6 +223,16 @@ Third run, with those fixes:
 
 Pointing the feedback at printed amounts is what moved Swipe: the revisions went from fixing almost nothing to fixing 29 fields. What was left on Swipe were amounts copied from the wrong line: the tax from the "Total Discount" or "Round Off" line, and the total from an item row (which prints the line's amount with tax, 854.05) instead of the Total line (854.00, after the round-off); one revision made exactly that swap. These are now `misused_value` problems that quote the line the value came from and the lines that hold the right one ("The tax lines print 61.28 + 61.28 + 9.38 + 9.38 = 141.32"). A total that isn't printed (Kansal's, worked out as subtotal + tax) is now answered with the lines that print a total. Two Swipe taxes differ from the key by 0.01: the item rows print the tax rounded one way and the CGST/SGST lines the other, and both are printed.
 
+Fourth run, with the wrong-line checks:
+
+| Dataset | Field accuracy | Every field right | Passed every check → all right | Revisions: fields fixed / broken |
+|---|---|---|---|---|
+| `swipe_gst` (24) | 99.2% (was 96.2%) | 91.7% (was 62.5%) | 100% (6 of 6) | 36 / 1 |
+| `nephrocare_real` (11) | 96.6% | 81.8% | 100% (5 of 5) | 5 / 0 |
+| `kaggle_synthetic` (50) | 99.7% | 98.0% | 100% (9 of 9) | 1 / 0 |
+
+Every invoice that passed all checks, in all three sets, had every field right (20 of 20). What is left: too many false alarms (16 of the 18 Swipe invoices flagged for review were fully right), Swipe line items (38.6% F1: the model gives each line's amount with tax, the key the amount before tax), one field on Kansal (its total in run 3: a Tally invoice whose "Total" line already includes tax) and the handwritten total on the French Biologicals scan.
+
 Testing on real documents had already found problems the synthetic set never showed, all fixed before the first run:
 
 * **Phone photos** carry their rotation as an EXIF tag; it is applied before OCR and before the page goes to the model.
